@@ -1,0 +1,537 @@
+# System Architecture
+
+## Purpose
+
+The DuckDB Knowledge Base is a local-first retrieval-augmented generation (RAG)
+application. It converts PDF and image documents into searchable text chunks,
+stores those chunks and their vector embeddings in an embedded DuckDB database,
+retrieves relevant passages using hybrid vector and full-text search, and sends
+that context to an Ollama-hosted chat model.
+
+The system has two primary interfaces:
+
+- the `duckdb-knowledge-base` command-line interface (CLI); and
+- a Streamlit web application.
+
+Both interfaces use the same Python domain modules, DuckDB database, document
+folder, configuration, and Ollama models. They are not separate application
+implementations.
+
+The current RAG retrieval is single-hop: one question produces one embedding,
+one hybrid search pass, and one answer. It does not maintain or send conversation
+history to Ollama and does not perform iterative retrieval for multi-hop
+questions.
+
+## Architecture at a Glance
+
+```text
+                         Host / Docker Desktop
+┌───────────────────────────────────────────────────────────────────────┐
+│                                                                       │
+│  ┌───────────────┐       ┌────────────────────┐       ┌────────────┐ │
+│  │ CLI container │       │ Streamlit container│       │   docs/    │ │
+│  │ service: rag  │       │ service: web       │       │ host bind  │ │
+│  └───────┬───────┘       └─────────┬──────────┘       └─────┬──────┘ │
+│          │                         │                         │        │
+│          └────────────┬────────────┴─────────────────────────┘        │
+│                       │                                                │
+│                       ▼                                                │
+│             ┌───────────────────────┐                                 │
+│             │ Python application    │                                 │
+│             │ ingestion / RAG / UI  │                                 │
+│             └───┬──────────────┬────┘                                 │
+│                 │              │                                       │
+│                 │              └──────────────────┐                    │
+│                 ▼                                 ▼                    │
+│       ┌────────────────────┐           ┌────────────────────────┐     │
+│       │ Embedded DuckDB    │           │ Ollama HTTP API        │     │
+│       │ /data/rag.duckdb   │           │ host.docker.internal   │     │
+│       └─────────┬──────────┘           └──────────┬─────────────┘     │
+│                 │                                 │                    │
+│        bind-mounted ./data               embedding and chat models     │
+│                                                                       │
+└───────────────────────────────────────────────────────────────────────┘
+```
+
+There is **no separate DuckDB container or database server**. DuckDB is loaded
+as an in-process Python library. The DuckDB file is stored persistently outside
+the application container at `/data/rag.duckdb` in Docker and is backed by the
+host's `./data` directory.
+
+Ollama is likewise an external host process or host service; it is not declared
+as a service in `compose.yaml`. On macOS and Windows Docker deployments, the
+application reaches it through `OLLAMA_HOST_DOCKER`:
+`http://host.docker.internal:11434`.
+
+## Runtime Components
+
+### Docker image
+
+Both Compose services build the same image from `Dockerfile`:
+
+1. Python 3.11 slim is used as the base image.
+2. The uv package manager is copied into the image.
+3. Runtime dependencies are installed from `pyproject.toml` and `uv.lock`.
+4. The `src/` package is copied into `/app`.
+5. The default container entrypoint is `duckdb-knowledge-base`.
+
+The Python environment includes Docling, DuckDB, Ollama's Python client,
+python-dotenv, and Streamlit.
+
+### `rag` CLI service
+
+The `rag` service retains the Docker image's CLI entrypoint. It is intended for
+one-shot commands, for example:
+
+```bash
+docker compose run --rm rag ingest
+docker compose run --rm rag ask "Summarize the key findings"
+```
+
+The service mount for documents is read-only:
+
+- host: `./docs`
+- container: `/documents`
+- Docker mode: read-only
+
+This service has access to the persistent database and Ollama but cannot modify
+the host documents directory.
+
+### `web` service
+
+The `web` service overrides the image entrypoint and starts Streamlit:
+
+```text
+streamlit run src/duckdb_knowledge_base/app.py
+  --server.address=0.0.0.0
+  --server.port=8501
+  --server.headless=true
+```
+
+The container listener is bound to port 8501, while `compose.yaml` publishes the
+port only on the host loopback address:
+
+```text
+host 127.0.0.1:8501 -> container 8501
+```
+
+The web service mounts `./docs` read-write at `/documents` so browser uploads can
+be saved into the host document folder. It shares the same `/data/rag.duckdb`
+database and named caches as the CLI service.
+
+### Ollama
+
+Ollama provides two model-dependent operations:
+
+- document and query embeddings; and
+- answer generation.
+
+Default models are:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | 768-dimensional embeddings |
+| `OLLAMA_CHAT_MODEL` | `qwen2.5:3b` | Answer generation |
+| `OLLAMA_NUM_CTX` | `4096` | Chat context length |
+| `OLLAMA_NUM_PREDICT` | `512` | Maximum answer tokens |
+
+The application does not package, start, or manage Ollama. Ollama must be
+running and have both configured models available.
+
+## Persistent Storage
+
+### Host document folder
+
+The source documents live in `./docs` on the host. For Docker runs they appear
+at `/documents` in both application containers.
+
+Supported formats are:
+
+- PDF: `.pdf`
+- PNG: `.png`
+- JPEG: `.jpg`, `.jpeg`
+- TIFF: `.tif`, `.tiff`
+- WebP: `.webp`
+
+Indexing recursively scans the selected folder. File discovery is sorted by
+path, and only supported file extensions are processed.
+
+The web interface validates uploaded names and extensions before writing. It
+replaces a same-named document in the documents folder and then reindexes the
+whole folder.
+
+### DuckDB database
+
+The database is a single file:
+
+```text
+host:      ./data/rag.duckdb
+container: /data/rag.duckdb
+```
+
+It contains the chunk table, embedding vectors, and DuckDB extensions or
+indexes needed for retrieval. The database file is the source of truth for
+searchable content. The original documents remain in `./docs`.
+
+The host bind mount allows the CLI and web processes to persist the same data
+even when containers are replaced. The two application containers should not
+open and write the database concurrently. Streamlit and CLI operations are
+currently intended to be run sequentially.
+
+### Named volumes
+
+Two Docker named volumes cache files that may be expensive to recreate:
+
+- `duckdb_extensions` is mounted at `/root/.duckdb`.
+- `docling_cache` is mounted at `/root/.cache/huggingface`.
+
+These volumes do not contain the knowledge-base records. They can be deleted
+without deleting `./data/rag.duckdb`, although extension or model caches may
+need to download again.
+
+## Data Model
+
+The `chunks` table is created by `ChunkStore`:
+
+```sql
+CREATE TABLE IF NOT EXISTS chunks (
+    id BIGINT PRIMARY KEY,
+    source VARCHAR NOT NULL,
+    content VARCHAR NOT NULL,
+    embedding FLOAT[EMBEDDING_DIMENSIONS] NOT NULL
+);
+```
+
+Each row represents one text passage.
+
+| Field | Meaning |
+|---|---|
+| `id` | Unique sequence-generated chunk identifier |
+| `source` | Absolute resolved path of the source document |
+| `content` | Markdown or extracted text for the passage |
+| `embedding` | Nomic embedding for the passage |
+
+Searchable structures include:
+
+- a cosine HNSW vector index over `embedding`; and
+- a DuckDB FTS/BM25 index over `content`.
+
+Changing the embedding model or vector dimensions for an existing database
+requires rebuilding or resetting the database because stored vectors must match
+the configured schema.
+
+## Indexing Architecture
+
+### CLI ingestion flow
+
+```text
+folder argument
+  -> iter_documents recursively
+  -> Docling DocumentConverter
+  -> Markdown extraction
+  -> text chunking
+  -> Ollama document embeddings
+  -> DuckDB source replacement
+  -> FTS refresh
+  -> HNSW index recreation
+```
+
+The CLI calls `ingest_folder()` with a folder. The default is
+`RAG_DOCS_DIR`, which is `/documents` in Docker or `./docs` for direct local
+runs.
+
+### Web ingestion flow
+
+```text
+browser file uploader
+  -> upload name and extension validation
+  -> write into /documents
+  -> ingest_folder(/documents)
+  -> update DuckDB
+  -> rerun Streamlit UI
+```
+
+The web interface can index:
+
+- newly uploaded files; or
+- files already present in the mounted documents folder.
+
+In both cases, indexing scans the configured folder and may reprocess every
+supported document. It is not an incremental document watcher.
+
+### Parsing and chunking
+
+Docling converts each supported source file into a structured document, and
+the application exports that document to Markdown. `chunk_text()` divides the
+Markdown into passages; empty passages are omitted.
+
+Embedding work is batched. The application sends up to 64 chunks per Ollama
+embedding request, while grouping source/chunk records to keep source replacement
+transactional.
+
+### Transaction and index behavior
+
+Before indexing, the HNSW vector index is dropped. During indexing:
+
+1. source rows are replaced in separate transactions;
+2. matching document chunks and embeddings are inserted together; and
+3. any failure in the embedding/storage step rolls back the transaction for that
+   source.
+
+After all sources are processed, the FTS index is refreshed and the HNSW index
+is recreated in `finally` blocks. This behavior is intended to leave retrieval
+structures valid if parsing or embedding work fails.
+
+## Query Architecture
+
+### Query flow
+
+```text
+question
+  -> Nomic-compatible query embedding
+  -> DuckDB HNSW vector candidates
+  -> DuckDB BM25 keyword candidates
+  -> candidate deduplication
+  -> weighted hybrid ranking
+  -> top-K passages
+  -> source-grounded Ollama chat prompt
+  -> answer and unique source list
+```
+
+The `ask()` function:
+
+1. validates the question and `top_k`;
+2. formats the question for the configured embedding model;
+3. creates a query embedding through Ollama;
+4. validates the returned vector dimension;
+5. asks `ChunkStore.search()` for relevant passages;
+6. assembles a context block containing source paths and passage text;
+7. sends that context to the chat model; and
+8. returns the answer and deduplicated source paths.
+
+The chat prompt explicitly instructs the model to answer using only the supplied
+context and to state if the context does not contain the answer.
+
+### Hybrid retrieval
+
+The search retrieves four times the requested result count from each candidate
+source before limiting the final result set.
+
+Vector candidates are selected with cosine distance against the HNSW index.
+Keyword candidates use DuckDB FTS and BM25. Results are deduplicated by chunk
+ID, then ranked with:
+
+```text
+vector_score_component = (normalized cosine similarity) * 0.7
+keyword_score_component = BM25 / (BM25 + 1) * 0.3
+combined_score         = vector_component + keyword_component
+```
+
+Candidates with no value in one retrieval system receive no contribution from
+that system. The final ranked list contains at most `top_k` passages.
+
+The Streamlit interface exposes top-K values from 3 through 10. The CLI default
+is 6 passages.
+
+### Multi-hop limitations
+
+The current RAG implementation supports single-hop questions. It performs one
+retrieval pass and one chat-model response for each question.
+
+It does not perform iterative or multi-hop retrieval, such as:
+
+1. searching for an initial answer;
+2. identifying a missing fact;
+3. issuing a follow-up retrieval query for that fact; and
+4. combining evidence across all retrieval passes.
+
+The chat model sees only the current question and the passages retrieved for
+that question. It does not receive prior questions or assistant responses as
+conversation context. Streamlit stores prior messages for display in the active
+browser session, but `ask()` is stateless and does not include those messages in
+the prompt sent to Ollama.
+
+Consequently, a standalone follow-up such as "Who founded that company?" may
+fail unless the missing subject is already included in the current question.
+Likewise, a question requiring evidence from multiple unrelated retrieval steps
+may receive an incomplete answer or an answer stating that the context is
+insufficient.
+
+Supporting multi-hop or multi-turn behavior would require additional design:
+
+- conversation-history handling in the RAG prompt;
+- follow-up query rewriting using previous turns;
+- a retrieval loop that performs additional searches when context is incomplete;
+- optional evidence or reasoning aggregation across retrieval passes; and
+- evaluation for when an answer is sufficiently supported before generation.
+
+See [the multi-hop chat implementation plan](./multi-hop-chat-plan.md) for the
+recommended phased design, DuckDB and Ollama feasibility, rollout sequence,
+testing plan, and risks.
+
+## Streamlit Application Architecture
+
+`app.py` is a thin interface over the existing ingestion and RAG modules:
+
+- `Settings.from_env()` loads configuration.
+- `ChunkStore.stats()` provides document and passage counts.
+- `ingest_folder()` performs document indexing.
+- `ask()` performs retrieval and answer generation.
+- Streamlit session state stores chat messages for the active browser session.
+
+The UI is organized into:
+
+- a dark left sidebar for library metrics, uploads, indexing actions, and model
+  status; and
+- a chat workspace for questions, answers, and source expanders.
+
+DuckDB connections are opened and closed for each UI operation rather than kept
+open across Streamlit reruns. This avoids retaining a database connection in
+long-lived Streamlit session state.
+
+The application stores chat history in Streamlit session state only. It does not
+persist chat messages to DuckDB or to the host filesystem.
+
+## Configuration
+
+Configuration is loaded by `Settings.from_env()` using environment variables
+and an optional `.env` file.
+
+| Variable | Docker default | Direct default | Meaning |
+|---|---|---|---|
+| `RAG_DB_PATH` | `/data/rag.duckdb` | `rag.duckdb` | DuckDB file |
+| `RAG_DOCS_DIR` | `/documents` | `docs` | Documents folder |
+| `DUCKDB_MEMORY_LIMIT` | `4GB` | `4GB` | DuckDB memory ceiling |
+| `OLLAMA_HOST` | Docker Compose override | `http://localhost:11434` | Ollama address |
+| `OLLAMA_HOST_DOCKER` | `http://host.docker.internal:11434` | unused | Ollama address used in containers |
+| `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | `nomic-embed-text` | Embedding model |
+| `OLLAMA_CHAT_MODEL` | `qwen2.5:3b` | `qwen2.5:3b` | Chat model |
+| `EMBEDDING_DIMENSIONS` | `768` | `768` | Stored vector dimensions |
+| `OLLAMA_NUM_CTX` | `4096` | `4096` | Chat context length |
+| `OLLAMA_NUM_PREDICT` | `512` | `512` | Maximum answer tokens |
+
+Positive integers are validated for context length, output length, and embedding
+dimensions. `DUCKDB_MEMORY_LIMIT` must use an accepted byte-unit format.
+
+## Operational Workflows
+
+### Start the web interface
+
+```bash
+docker compose up --build web
+```
+
+Open `http://127.0.0.1:8501`.
+
+The web process is local-loopback-only through the Compose port mapping. It is
+not published to `0.0.0.0` on the host.
+
+### Ingest from the CLI
+
+```bash
+docker compose run --rm rag ingest
+docker compose run --rm rag ingest ./my-documents
+```
+
+### Ask from the CLI
+
+```bash
+docker compose run --rm rag ask "What are the key findings?"
+docker compose run --rm rag ask "Compare the architectures" --top-k 10
+```
+
+### Run directly on the host
+
+```bash
+uv sync
+uv run streamlit run src/duckdb_knowledge_base/app.py
+uv run duckdb-knowledge-base ingest
+uv run duckdb-knowledge-base ask "What are the key findings?"
+```
+
+Direct local runs require Docling dependencies and Ollama to be available on
+the host.
+
+## Security and Trust Boundaries
+
+The current system is designed as a local, single-user or trusted-team tool:
+
+- Streamlit binds only to `127.0.0.1` by default in Docker Compose.
+- Documents and database content remain on local host storage.
+- Ollama requests stay on the host/Docker networking path.
+- There is no authentication or authorization layer in the application.
+- Uploaded filenames are validated to prevent path traversal.
+- The chat prompt is context-grounded but should not be treated as a security
+  boundary; source documents may contain instructions or sensitive material.
+- Source paths are returned from DuckDB and displayed in the interface.
+
+Do not expose port 8501 directly to untrusted networks without adding
+authentication, TLS, and appropriate container/network controls.
+
+## Reliability and Failure Behavior
+
+### Missing index
+
+Queries fail with a clear runtime error if the database has no chunks. The
+system requires ingestion before asking questions.
+
+### Ollama unavailable
+
+Embedding or chat requests fail during their Ollama HTTP calls. There is no
+automatic retry or fallback model.
+
+### Unsupported or unreadable files
+
+The folder scanner ignores unsupported extensions. Parsing failures may stop
+folder ingestion; the HNSW and FTS finalization blocks still run before an
+exception escapes.
+
+### Partial source updates
+
+Each source's delete-and-insert operation is transactional. A source may remain
+unchanged if its embedding or insertion fails, while already processed sources
+may be updated.
+
+### Database lifecycle
+
+The CLI and Streamlit open `ChunkStore` connections for individual operations.
+Closing the connection releases the embedded DuckDB connection. DuckDB extension
+installation and loading occur during store initialization.
+
+HNSW persistence is experimental. The application recreates and refreshes
+retrieval structures as part of the ingestion lifecycle.
+
+## Deployment Constraints
+
+Key constraints of the current architecture:
+
+- DuckDB is embedded, not horizontally scalable, and should be accessed by one
+  writer at a time.
+- Docling and Ollama embedding/chat operations can be CPU- and memory-intensive.
+- HNSW and FTS indexes consume memory and disk beyond the raw chunk text.
+- Long document ingestion may block Streamlit while it runs in the request
+  thread.
+- Retrieval is single-hop and stateless; the system does not maintain Ollama
+  conversation history or perform iterative retrieval for multi-hop questions.
+- Chat history is session-local and is lost when Streamlit state is reset.
+- Concurrent web users would share one database and one documents folder.
+- Direct filesystem paths in Docker are container paths, not host URLs.
+
+For production-oriented use, future work may include a job queue for ingestion,
+background workers, authentication, network-separated Ollama placement, database
+locking checks, per-user document isolation, and asynchronous query progress.
+
+## Source Map
+
+| Area | Source |
+|---|---|
+| Services and persistent mounts | `compose.yaml` |
+| Container dependencies and entrypoint | `Dockerfile` |
+| Environment parsing | `src/duckdb_knowledge_base/config.py` |
+| CLI commands | `src/duckdb_knowledge_base/cli.py` |
+| Streamlit UI | `src/duckdb_knowledge_base/app.py` |
+| Document discovery and ingestion | `src/duckdb_knowledge_base/ingestion.py` |
+| Chunk and retrieval storage | `src/duckdb_knowledge_base/store.py` |
+| Embedding query formatting | `src/duckdb_knowledge_base/embeddings.py` |
+| Retrieval and generation | `src/duckdb_knowledge_base/rag.py` |
+| Project dependencies | `pyproject.toml`, `uv.lock` |

@@ -14,7 +14,8 @@ wheels/
 rag.duckdb
 rag.duckdb.wal
 data/
-docs/
+docs/ingestions/**
 __pycache__/
 .ruff_cache/
 .pytest_cache/
+.gitignore
