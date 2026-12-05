@@ -16,6 +16,32 @@ services:
       - ./docs:/documents:ro
       - duckdb_extensions:/root/.duckdb
       - docling_cache:/root/.cache/huggingface
+  web:
+    build: .
+    entrypoint:
+      - streamlit
+      - run
+      - src/duckdb_knowledge_base/app.py
+      - --server.address=0.0.0.0
+      - --server.port=8501
+      - --server.headless=true
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      RAG_DB_PATH: /data/rag.duckdb
+      RAG_DOCS_DIR: /documents
+      DUCKDB_MEMORY_LIMIT: ${DUCKDB_MEMORY_LIMIT:-4GB}
+      OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-nomic-embed-text}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:3b}
+      EMBEDDING_DIMENSIONS: ${EMBEDDING_DIMENSIONS:-768}
+      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-4096}
+      OLLAMA_NUM_PREDICT: ${OLLAMA_NUM_PREDICT:-512}
+    volumes:
+      - ./data:/data
+      - ./docs:/documents
+      - duckdb_extensions:/root/.duckdb
+      - docling_cache:/root/.cache/huggingface
 
 volumes:
   duckdb_extensions:

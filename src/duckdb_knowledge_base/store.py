@@ -76,6 +76,12 @@ class ChunkStore:
     def refresh_fts_index(self) -> None:
         self._connection.execute("PRAGMA create_fts_index('chunks', 'id', 'content', overwrite=1);")
 
+    def stats(self) -> tuple[int, int]:
+        chunk_count, source_count = self._connection.execute(
+            "SELECT COUNT(*), COUNT(DISTINCT source) FROM chunks"
+        ).fetchone()
+        return int(chunk_count), int(source_count)
+
     def search(self, query: str, query_embedding: list[float], top_k: int) -> list[SearchResult]:
         if len(query_embedding) != self._embedding_dimensions:
             raise ValueError(f"Query embedding must have {self._embedding_dimensions} dimensions")

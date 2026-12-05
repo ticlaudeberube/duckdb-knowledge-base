@@ -1,6 +1,6 @@
 # DuckDB Knowledge Base
 
-A local document question-answering CLI. Docling extracts PDF and image content,
+A local document question-answering app. Docling extracts PDF and image content,
 Ollama creates embeddings and answers questions, and DuckDB stores chunks and
 performs hybrid vector/full-text retrieval.
 
@@ -25,16 +25,29 @@ through `host.docker.internal`.
 
 Docker Compose reads the root `.env` automatically. Update it to change model
 names or the DuckDB memory limit; `.env.example` documents the expected values.
-The same file is loaded by the CLI for direct `uv` runs. `OLLAMA_HOST` is for
-direct local runs; `OLLAMA_HOST_DOCKER` is the address Compose passes to the
-container.
+The same file is loaded by the CLI and web app for direct `uv` runs.
+`OLLAMA_HOST` is for direct local runs; `OLLAMA_HOST_DOCKER` is the address
+Compose passes to the container.
 
 The CPU-friendly defaults are `qwen2.5:3b` for chat and `nomic-embed-text` for
 embeddings. Nomic uses 768-dimensional vectors and task prefixes for queries and
 documents. Chat generation is limited to a 4K context and 512 output tokens to
 reduce CPU work and memory use.
 
-## Use with Docker
+## Use the web app with Docker
+
+Start the Streamlit interface at <http://localhost:8501>:
+
+```bash
+docker compose up --build web
+```
+
+Upload PDFs or images in the sidebar, then ask questions in the chat. Uploads
+are saved under `./docs` and indexed into the same persistent database used by
+the CLI. You can also add files to `./docs` yourself and select **Index
+documents already in folder**.
+
+## Use the CLI with Docker
 
 Put PDF or image files under `docs/`, then run:
 
@@ -47,11 +60,17 @@ You can pass a different input folder with `ingest ./my-documents`. The database
 and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
 are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP.
 
-The app also works directly with `uv` on platforms where Docling's dependencies
-are available:
+The CLI and web app also work directly with `uv` on platforms where Docling's
+dependencies are available:
 
 ```bash
 uv sync
+uv run streamlit run src/duckdb_knowledge_base/app.py
+```
+
+The CLI remains available:
+
+```bash
 uv run duckdb-knowledge-base ingest
 uv run duckdb-knowledge-base ask "Summarize the key findings"
 ```

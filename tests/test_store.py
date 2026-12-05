@@ -53,3 +53,18 @@ def test_768_dimension_embeddings_work_with_hnsw(tmp_path: Path) -> None:
         results = store.search("vector", vector, top_k=1)
 
     assert results[0][0] == "768.pdf"
+
+
+def test_stats_reports_chunks_and_distinct_sources(tmp_path: Path) -> None:
+    with ChunkStore(tmp_path / "stats.duckdb", embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("first.pdf"):
+            store.insert_chunks(
+                [
+                    ("first.pdf", "First passage", [1.0, 0.0, 0.0]),
+                    ("first.pdf", "Second passage", [0.0, 1.0, 0.0]),
+                ]
+            )
+        with store.replace_source("second.pdf"):
+            store.insert_chunks([("second.pdf", "Third passage", [0.0, 0.0, 1.0])])
+
+        assert store.stats() == (3, 2)
