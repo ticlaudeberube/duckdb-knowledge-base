@@ -15,6 +15,8 @@ services:
       - ./data:/data
       - ./docs:/documents:ro
       - duckdb_extensions:/root/.duckdb
+      - docling_cache:/root/.cache/huggingface
 
 volumes:
   duckdb_extensions:
+  docling_cache:
