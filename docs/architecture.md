@@ -29,7 +29,7 @@ questions.
 ┌───────────────────────────────────────────────────────────────────────┐
 │                                                                       │
 │  ┌───────────────┐       ┌────────────────────┐       ┌────────────┐ │
-│  │ CLI container │       │ Streamlit container│       │   docs/    │ │
+│  │ CLI container │       │ Streamlit container│       │ data/ingestion │ │
 │  │ service: rag  │       │ service: web       │       │ host bind  │ │
 │  └───────┬───────┘       └─────────┬──────────┘       └─────┬──────┘ │
 │          │                         │                         │        │
@@ -48,15 +48,15 @@ questions.
 │       │ /data/rag.duckdb   │           │ host.docker.internal   │     │
 │       └─────────┬──────────┘           └──────────┬─────────────┘     │
 │                 │                                 │                    │
-│        bind-mounted ./data               embedding and chat models     │
+│   bind-mounted database/file          embedding and chat models        │
 │                                                                       │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
 There is **no separate DuckDB container or database server**. DuckDB is loaded
 as an in-process Python library. The DuckDB file is stored persistently outside
-the application container at `/data/rag.duckdb` in Docker and is backed by the
-host's `./data` directory.
+the application container at `/data/rag.duckdb` in Docker and is bind-mounted
+from the host file `./data/rag.duckdb`.
 
 Ollama is likewise an external host process or host service; it is not declared
 as a service in `compose.yaml`. On macOS and Windows Docker deployments, the
@@ -88,14 +88,16 @@ docker compose run --rm rag ingest
 docker compose run --rm rag ask "Summarize the key findings"
 ```
 
-The service mount for documents is read-only:
+The CLI service mounts only the database file and ingestion folder:
 
-- host: `./docs`
-- container: `/documents`
-- Docker mode: read-only
+- host database: `./data/rag.duckdb`
+- container database: `/data/rag.duckdb`
+- host ingestion: `./data/ingestion`
+- container ingestion: `/data/ingestion`
+- Docker mode: database and ingestion folder are writable; no other `data` content is mounted
 
-This service has access to the persistent database and Ollama but cannot modify
-the host documents directory.
+This service has access to the persistent database and ingestion folder while
+document changes remain on the host under `./data/ingestion`.
 
 ### `web` service
 
@@ -115,9 +117,9 @@ port only on the host loopback address:
 host 127.0.0.1:8501 -> container 8501
 ```
 
-The web service mounts `./docs` read-write at `/documents` so browser uploads can
-be saved into the host document folder. It shares the same `/data/rag.duckdb`
-database and named caches as the CLI service.
+The web service mounts `./data/rag.duckdb` and `./data/ingestion` read-write.
+Browser uploads are saved into the host ingestion folder. It shares the same
+database file and named caches as the CLI service.
 
 ### Ollama
 
@@ -142,8 +144,8 @@ running and have both configured models available.
 
 ### Host document folder
 
-The source documents live in `./docs` on the host. For Docker runs they appear
-at `/documents` in both application containers.
+The source documents live in `./data/ingestion` on the host. For Docker runs they appear
+at `/data/ingestion` in both application containers.
 
 Supported formats are:
 
@@ -171,7 +173,7 @@ container: /data/rag.duckdb
 
 It contains the chunk table, embedding vectors, and DuckDB extensions or
 indexes needed for retrieval. The database file is the source of truth for
-searchable content. The original documents remain in `./docs`.
+searchable content. The original documents remain in `./data/ingestion`.
 
 The host bind mount allows the CLI and web processes to persist the same data
 even when containers are replaced. The two application containers should not
@@ -237,7 +239,7 @@ folder argument
 ```
 
 The CLI calls `ingest_folder()` with a folder. The default is
-`RAG_DOCS_DIR`, which is `/documents` in Docker or `./docs` for direct local
+`RAG_INGEST_DIR`, which is `/data/ingestion` in Docker or `./data/ingestion` for direct local
 runs.
 
 ### Web ingestion flow
@@ -245,8 +247,8 @@ runs.
 ```text
 browser file uploader
   -> upload name and extension validation
-  -> write into /documents
-  -> ingest_folder(/documents)
+  -> write into /data/ingestion
+  -> ingest_folder(/data/ingestion)
   -> update DuckDB
   -> rerun Streamlit UI
 ```
@@ -400,7 +402,7 @@ and an optional `.env` file.
 | Variable | Docker default | Direct default | Meaning |
 |---|---|---|---|
 | `RAG_DB_PATH` | `/data/rag.duckdb` | `rag.duckdb` | DuckDB file |
-| `RAG_DOCS_DIR` | `/documents` | `docs` | Documents folder |
+| `RAG_INGEST_DIR` | `/data/ingestion` | `data/ingestion` | Documents folder |
 | `DUCKDB_MEMORY_LIMIT` | `4GB` | `4GB` | DuckDB memory ceiling |
 | `OLLAMA_HOST` | Docker Compose override | `http://localhost:11434` | Ollama address |
 | `OLLAMA_HOST_DOCKER` | `http://host.docker.internal:11434` | unused | Ollama address used in containers |

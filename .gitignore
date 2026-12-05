@@ -11,11 +11,13 @@ wheels/
 .env
 
 # Local data
-rag.duckdb
 rag.duckdb.wal
-data/
-docs/ingestion/**
+data/*
+!data/ingestion/
+data/ingestion/**
+!data/ingestion/.gitkeep
 __pycache__/
 .ruff_cache/
 .pytest_cache/
 .gitignore
+.DS_Store

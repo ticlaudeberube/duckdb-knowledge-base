@@ -49,7 +49,7 @@ class Settings:
 
         return cls(
             database_path=Path(os.getenv("RAG_DB_PATH", "rag.duckdb")),
-            documents_path=Path(os.getenv("RAG_DOCS_DIR", "docs")),
+            documents_path=Path(os.getenv("RAG_INGEST_DIR", "data/ingestion")),
             embedding_model=os.getenv("OLLAMA_EMBED_MODEL", "nomic-embed-text"),
             chat_model=os.getenv("OLLAMA_CHAT_MODEL", "qwen2.5:3b"),
             embedding_dimensions=dimensions,

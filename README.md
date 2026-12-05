@@ -43,13 +43,13 @@ docker compose up --build web
 ```
 
 Upload PDFs or images in the sidebar, then ask questions in the chat. Uploads
-are saved under `./docs` and indexed into the same persistent database used by
-the CLI. You can also add files to `./docs` yourself and select **Index
+are saved under `./data/ingestion` and indexed into the same persistent database used by
+the CLI. You can also add files to `./data/ingestion` yourself and select **Index
 documents already in folder**.
 
 ## Use the CLI with Docker
 
-Put PDF or image files under `docs/`, then run:
+Put PDF or image files under `data/ingestion/`, then run:
 
 ```bash
 docker compose run --rm rag ingest
@@ -86,7 +86,7 @@ sufficient RAM. The default is `4GB`.
 | Environment variable | Default | Description |
 | --- | --- | --- |
 | `RAG_DB_PATH` | `rag.duckdb` | DuckDB database path |
-| `RAG_DOCS_DIR` | `docs` | Default folder for ingestion |
+| `RAG_INGEST_DIR` | `data/ingestion` | Default folder for ingestion |
 | `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | Ollama embedding model |
 | `OLLAMA_CHAT_MODEL` | `qwen2.5:3b` | Ollama chat model |
 | `EMBEDDING_DIMENSIONS` | `768` | Embedding vector dimensions |

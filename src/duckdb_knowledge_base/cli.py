@@ -21,7 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
         "folder",
         nargs="?",
         type=Path,
-        help="Folder to scan (defaults to RAG_DOCS_DIR or ./docs)",
+        help="Folder to scan (defaults to RAG_INGEST_DIR or ./data/ingestion)",
     )
 
     ask_parser = commands.add_parser("ask", help="Ask a question about indexed documents")
