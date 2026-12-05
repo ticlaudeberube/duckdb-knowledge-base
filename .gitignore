@@ -1,0 +1,20 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+.env
+
+# Local data
+rag.duckdb
+rag.duckdb.wal
+data/
+docs/
+__pycache__/
+.ruff_cache/
+.pytest_cache/

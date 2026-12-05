@@ -1,0 +1,145 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Self, TypeAlias
+
+import duckdb
+
+ChunkRow: TypeAlias = tuple[str, str, list[float]]
+SearchResult: TypeAlias = tuple[str, str, float]
+
+
+class ChunkStore:
+    def __init__(self, database_path: Path, embedding_dimensions: int, memory_limit: str) -> None:
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection = duckdb.connect(str(database_path))
+        self._embedding_dimensions = embedding_dimensions
+        self._connection.execute("SET memory_limit = ?", [memory_limit])
+        self._connection.execute("INSTALL vss;")
+        self._connection.execute("LOAD vss;")
+        self._connection.execute("INSTALL fts;")
+        self._connection.execute("LOAD fts;")
+        self._connection.execute("SET hnsw_enable_experimental_persistence = true;")
+        self._connection.execute("CREATE SEQUENCE IF NOT EXISTS chunks_id_seq;")
+        self._connection.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS chunks (
+                id BIGINT PRIMARY KEY DEFAULT nextval('chunks_id_seq'),
+                source VARCHAR NOT NULL,
+                content VARCHAR NOT NULL,
+                embedding FLOAT[{embedding_dimensions}] NOT NULL
+            );
+            """
+        )
+        self._connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chunks_hnsw_idx
+            ON chunks USING HNSW (embedding) WITH (metric = 'cosine');
+            """
+        )
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    @contextmanager
+    def replace_source(self, source: str) -> Iterator[None]:
+        self._connection.execute("BEGIN TRANSACTION;")
+        try:
+            self._connection.execute("DELETE FROM chunks WHERE source = ?", [source])
+            yield
+        except BaseException:
+            self._connection.execute("ROLLBACK;")
+            raise
+        else:
+            self._connection.execute("COMMIT;")
+
+    def insert_chunks(self, rows: list[ChunkRow]) -> None:
+        if not rows:
+            return
+        self._connection.executemany(
+            "INSERT INTO chunks (source, content, embedding) VALUES (?, ?, ?)",
+            rows,
+        )
+
+    def refresh_fts_index(self) -> None:
+        self._connection.execute("PRAGMA create_fts_index('chunks', 'id', 'content', overwrite=1);")
+
+    def search(self, query: str, query_embedding: list[float], top_k: int) -> list[SearchResult]:
+        if len(query_embedding) != self._embedding_dimensions:
+            raise ValueError(f"Query embedding must have {self._embedding_dimensions} dimensions")
+        count = self._connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        if count == 0:
+            raise RuntimeError(
+                "No documents are indexed. Run `duckdb-knowledge-base ingest` first."
+            )
+
+        rows = self._connection.execute(
+            f"""
+            WITH vector_candidates AS (
+                SELECT
+                    id,
+                    source,
+                    content,
+                    array_cosine_similarity(embedding, ?::FLOAT[{self._embedding_dimensions}])
+                        AS vec_score,
+                    NULL::DOUBLE AS kw_score
+                FROM chunks
+                ORDER BY array_cosine_distance(
+                    embedding, ?::FLOAT[{self._embedding_dimensions}]
+                )
+                LIMIT ?
+            )
+            , keyword_candidates AS (
+                SELECT id, source, content, NULL::DOUBLE AS vec_score, kw_score
+                FROM (
+                    SELECT
+                        id,
+                        source,
+                        content,
+                        fts_main_chunks.match_bm25(id, ?) AS kw_score
+                    FROM chunks
+                )
+                WHERE kw_score > 0
+                ORDER BY kw_score DESC
+                LIMIT ?
+            ),
+            candidates AS (
+                SELECT * FROM vector_candidates
+                UNION ALL
+                SELECT * FROM keyword_candidates
+            ),
+            deduplicated AS (
+                SELECT
+                    id,
+                    source,
+                    content,
+                    MAX(vec_score) AS vec_score,
+                    MAX(kw_score) AS kw_score
+                FROM candidates
+                GROUP BY id, source, content
+            )
+            SELECT
+                source,
+                content,
+                ((COALESCE(vec_score, -1) + 1) / 2) * 0.7
+                    + (COALESCE(kw_score, 0) / (COALESCE(kw_score, 0) + 1)) * 0.3 AS score
+            FROM deduplicated
+            ORDER BY score DESC
+            LIMIT ?;
+            """,
+            [
+                query_embedding,
+                query_embedding,
+                top_k * 4,
+                query,
+                top_k * 4,
+                top_k,
+            ],
+        ).fetchall()
+        return [(source, content, float(score)) for source, content, score in rows]

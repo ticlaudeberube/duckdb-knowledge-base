@@ -1,0 +1,89 @@
+# DuckDB Knowledge Base
+
+A local document question-answering CLI. Docling extracts PDF and image content,
+Ollama creates embeddings and answers questions, and DuckDB stores chunks and
+performs hybrid vector/full-text retrieval.
+
+## Requirements
+
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/)
+- Docker with Compose (recommended on Intel macOS)
+- [Ollama](https://ollama.com/) running locally
+
+## Setup with Docker
+
+```bash
+ollama pull nomic-embed-text
+ollama pull qwen2.5:3b
+mkdir -p docs
+```
+
+Docker runs the Python app and embedded DuckDB together, persisting the database
+under `./data`. Ollama remains on the host; on macOS, the container connects to it
+through `host.docker.internal`.
+
+Docker Compose reads the root `.env` automatically. Update it to change model
+names or the DuckDB memory limit; `.env.example` documents the expected values.
+The same file is loaded by the CLI for direct `uv` runs. `OLLAMA_HOST` is for
+direct local runs; `OLLAMA_HOST_DOCKER` is the address Compose passes to the
+container.
+
+The CPU-friendly defaults are `qwen2.5:3b` for chat and `nomic-embed-text` for
+embeddings. Nomic uses 768-dimensional vectors and task prefixes for queries and
+documents. Chat generation is limited to a 4K context and 512 output tokens to
+reduce CPU work and memory use.
+
+## Use with Docker
+
+Put PDF or image files under `docs/`, then run:
+
+```bash
+docker compose run --rm rag ingest
+docker compose run --rm rag ask "Summarize the key findings"
+```
+
+You can pass a different input folder with `ingest ./my-documents`. The database
+and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
+are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP.
+
+The app also works directly with `uv` on platforms where Docling's dependencies
+are available:
+
+```bash
+uv sync
+uv run duckdb-knowledge-base ingest
+uv run duckdb-knowledge-base ask "Summarize the key findings"
+```
+
+DuckDB creates a persistent cosine HNSW index for vector candidates and uses
+DuckDB FTS/BM25 for keyword candidates. HNSW persistence is experimental in
+DuckDB. Set a memory ceiling appropriate for your machine, for example
+`DUCKDB_MEMORY_LIMIT=24GB docker compose run --rm rag ingest` on a system with
+sufficient RAM. The default is `4GB`.
+
+## Configuration
+
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `RAG_DB_PATH` | `rag.duckdb` | DuckDB database path |
+| `RAG_DOCS_DIR` | `docs` | Default folder for ingestion |
+| `OLLAMA_EMBED_MODEL` | `nomic-embed-text` | Ollama embedding model |
+| `OLLAMA_CHAT_MODEL` | `qwen2.5:3b` | Ollama chat model |
+| `EMBEDDING_DIMENSIONS` | `768` | Embedding vector dimensions |
+| `DUCKDB_MEMORY_LIMIT` | `4GB` | DuckDB memory limit |
+| `OLLAMA_NUM_CTX` | `4096` | Ollama context length |
+| `OLLAMA_NUM_PREDICT` | `512` | Maximum generated tokens |
+| `OLLAMA_HOST` | `http://localhost:11434` | Ollama URL for direct local runs |
+| `OLLAMA_HOST_DOCKER` | `http://host.docker.internal:11434` | Ollama URL from Compose |
+
+Changing the embedding model or dimensions for an existing database requires
+rebuilding the database with a matching schema and embeddings.
+
+## Development
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```

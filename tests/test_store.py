@@ -1,0 +1,55 @@
+from pathlib import Path
+
+from duckdb_knowledge_base.store import ChunkStore
+
+
+def test_hybrid_search_returns_vector_and_keyword_matches(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("vector.pdf"):
+            store.insert_chunks([("vector.pdf", "A related passage", [0.0, 1.0, 0.0])])
+        with store.replace_source("keyword.pdf"):
+            store.insert_chunks([("keyword.pdf", "A rare keyword: quokka", [1.0, 0.0, 0.0])])
+        store.refresh_fts_index()
+
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        results = store.search("quokka", [0.0, 1.0, 0.0], top_k=2)
+
+    assert {source for source, _content, _score in results} == {
+        "vector.pdf",
+        "keyword.pdf",
+    }
+
+
+def test_source_replacement_rolls_back_on_error(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("source.pdf"):
+            store.insert_chunks([("source.pdf", "Original", [1.0, 0.0, 0.0])])
+
+        try:
+            with store.replace_source("source.pdf"):
+                store.insert_chunks([("source.pdf", "Replacement", [0.0, 1.0, 0.0])])
+                raise RuntimeError("force rollback")
+        except RuntimeError as error:
+            assert str(error) == "force rollback"
+
+        store.refresh_fts_index()
+        results = store.search("Original", [1.0, 0.0, 0.0], top_k=1)
+        assert results[0][1] == "Original"
+
+
+def test_768_dimension_embeddings_work_with_hnsw(tmp_path: Path) -> None:
+    vector = [0.1] * 768
+    with ChunkStore(
+        tmp_path / "768-dimensions.duckdb",
+        embedding_dimensions=768,
+        memory_limit="1GB",
+    ) as store:
+        with store.replace_source("768.pdf"):
+            store.insert_chunks([("768.pdf", "768 dimensional vector", vector)])
+        store.refresh_fts_index()
+
+        results = store.search("vector", vector, top_k=1)
+
+    assert results[0][0] == "768.pdf"
