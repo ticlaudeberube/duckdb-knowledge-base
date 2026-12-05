@@ -31,12 +31,18 @@ class ChunkStore:
             );
             """
         )
+        self.create_vector_index()
+
+    def create_vector_index(self) -> None:
         self._connection.execute(
             """
             CREATE INDEX IF NOT EXISTS chunks_hnsw_idx
             ON chunks USING HNSW (embedding) WITH (metric = 'cosine');
             """
         )
+
+    def drop_vector_index(self) -> None:
+        self._connection.execute("DROP INDEX IF EXISTS chunks_hnsw_idx")
 
     def close(self) -> None:
         self._connection.close()

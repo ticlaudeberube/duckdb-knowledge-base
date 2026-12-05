@@ -1,8 +1,11 @@
 import logging
+import tempfile
 from collections.abc import Iterator
+from importlib.util import find_spec
 from pathlib import Path
 
 import ollama
+import pymupdf
 
 from duckdb_knowledge_base.chunking import chunk_text
 from duckdb_knowledge_base.config import Settings
@@ -12,6 +15,35 @@ from duckdb_knowledge_base.store import ChunkStore
 LOGGER = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 BATCH_SIZE = 64
+
+
+def extract_image_text(filepath: Path) -> str:
+    try:
+        from ocrmac import ocrmac
+    except ImportError as error:
+        raise RuntimeError(
+            "Image OCR is unavailable. On macOS, run `uv sync`; otherwise use "
+            "`docker compose run --rm rag ingest`."
+        ) from error
+
+    annotations = ocrmac.OCR(str(filepath), recognition_level="fast").recognize()
+    return "\n".join(text.strip() for text, _, _ in annotations if text.strip())
+
+
+def extract_pdf_text(filepath: Path) -> str:
+    with pymupdf.open(filepath) as document:
+        pages = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for page_number, page in enumerate(document, start=1):
+                text = page.get_text("text").strip()
+                if not text:
+                    image_path = Path(temp_dir) / f"page-{page_number}.png"
+                    page.get_pixmap(dpi=144).save(str(image_path))
+                    text = extract_image_text(image_path)
+                if text:
+                    pages.append(f"## Page {page_number}\n{text}")
+    markdown = "\n\n".join(pages)
+    return markdown
 
 
 def iter_documents(folder: Path) -> Iterator[Path]:
@@ -24,47 +56,106 @@ def iter_documents(folder: Path) -> Iterator[Path]:
     )
 
 
-def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
-    from docling.document_converter import DocumentConverter
+def _embed_and_store_sources(
+    sources: list[tuple[str, list[str]]],
+    settings: Settings,
+    ollama_client: ollama.Client,
+    store: ChunkStore,
+) -> int:
+    texts = [chunk for _, chunks in sources for chunk in chunks]
+    embeddings = []
+    for start in range(0, len(texts), BATCH_SIZE):
+        batch = texts[start : start + BATCH_SIZE]
+        batch_embeddings = ollama_client.embed(
+            model=settings.embedding_model,
+            input=[
+                format_embedding_input(chunk, settings.embedding_model, "document")
+                for chunk in batch
+            ],
+        ).embeddings
+        if len(batch_embeddings) != len(batch):
+            raise RuntimeError(
+                f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
+            )
+        if any(len(embedding) != settings.embedding_dimensions for embedding in batch_embeddings):
+            raise ValueError(
+                f"Embedding model {settings.embedding_model!r} did not return "
+                f"{settings.embedding_dimensions}-dimensional vectors"
+            )
+        embeddings.extend(batch_embeddings)
 
-    converter = DocumentConverter()
+    offset = 0
+    for source, chunks in sources:
+        source_embeddings = embeddings[offset : offset + len(chunks)]
+        with store.replace_source(source):
+            store.insert_chunks(
+                [
+                    (source, chunk, embedding)
+                    for chunk, embedding in zip(chunks, source_embeddings, strict=True)
+                ]
+            )
+        offset += len(chunks)
+    return len(texts)
+
+
+def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
+    converter = None
+    if find_spec("docling") is not None:
+        from docling.document_converter import DocumentConverter
+
+        converter = DocumentConverter()
+    else:
+        LOGGER.info(
+            "Docling is unavailable; using PyMuPDF and native macOS Vision OCR where available."
+        )
     ollama_client = ollama.Client(host=settings.ollama_host)
     indexed = 0
+    pending_sources: list[tuple[str, list[str]]] = []
+    pending_chunk_count = 0
+    files = list(iter_documents(folder))
 
-    for filepath in iter_documents(folder):
-        LOGGER.info("Parsing %s", filepath)
-        result = converter.convert(str(filepath))
-        markdown = result.document.export_to_markdown()
-        chunks = [chunk for chunk in chunk_text(markdown) if chunk.strip()]
-        source = str(filepath.resolve())
+    def flush_pending() -> None:
+        nonlocal indexed, pending_chunk_count
+        if pending_sources:
+            indexed += _embed_and_store_sources(pending_sources, settings, ollama_client, store)
+            pending_sources.clear()
+            pending_chunk_count = 0
 
-        with store.replace_source(source):
-            for start in range(0, len(chunks), BATCH_SIZE):
-                batch = chunks[start : start + BATCH_SIZE]
-                embeddings = ollama_client.embed(
-                    model=settings.embedding_model,
-                    input=[
-                        format_embedding_input(chunk, settings.embedding_model, "document")
-                        for chunk in batch
-                    ],
-                ).embeddings
-                if len(embeddings) != len(batch):
-                    raise RuntimeError(
-                        f"Ollama returned {len(embeddings)} embeddings for {len(batch)} chunks"
-                    )
-                if any(len(embedding) != settings.embedding_dimensions for embedding in embeddings):
-                    raise ValueError(
-                        f"Embedding model {settings.embedding_model!r} did not return "
-                        f"{settings.embedding_dimensions}-dimensional vectors"
-                    )
-                store.insert_chunks(
-                    [
-                        (source, chunk, embedding)
-                        for chunk, embedding in zip(batch, embeddings, strict=True)
-                    ]
+    store.drop_vector_index()
+    try:
+        for filepath in files:
+            LOGGER.info("Parsing %s", filepath)
+            if converter is not None:
+                result = converter.convert(str(filepath))
+                markdown = result.document.export_to_markdown()
+            elif filepath.suffix.lower() == ".pdf":
+                markdown = extract_pdf_text(filepath)
+            else:
+                markdown = extract_image_text(filepath)
+            if not markdown.strip():
+                LOGGER.warning("No text found; skipping %s", filepath)
+                continue
+            chunks = [chunk for chunk in chunk_text(markdown) if chunk.strip()]
+            source = str(filepath.resolve())
+
+            if pending_sources and pending_chunk_count + len(chunks) > BATCH_SIZE:
+                flush_pending()
+            if len(chunks) >= BATCH_SIZE:
+                flush_pending()
+                indexed += _embed_and_store_sources(
+                    [(source, chunks)], settings, ollama_client, store
                 )
-                indexed += len(batch)
+                continue
+            pending_sources.append((source, chunks))
+            pending_chunk_count += len(chunks)
+            if pending_chunk_count >= BATCH_SIZE:
+                flush_pending()
+        flush_pending()
+    finally:
+        try:
+            store.refresh_fts_index()
+        finally:
+            store.create_vector_index()
 
-    store.refresh_fts_index()
     LOGGER.info("Indexed %d chunks from %s", indexed, folder)
     return indexed

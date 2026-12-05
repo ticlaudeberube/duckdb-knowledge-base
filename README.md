@@ -47,8 +47,11 @@ You can pass a different input folder with `ingest ./my-documents`. The database
 and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
 are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP.
 
-The app also works directly with `uv` on platforms where Docling's dependencies
-are available:
+On macOS, direct `uv` ingestion uses PyMuPDF for PDFs and Apple's built-in Vision
+OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on
+Intel Macs. OCR extracts visible text, not image descriptions. On other platforms,
+use Docker for image and scanned-PDF ingestion. The Docker image includes Docling
+and caches its downloaded models between runs.
 
 ```bash
 uv sync
