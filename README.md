@@ -106,3 +106,8 @@ uv run pytest
 uv run ruff check .
 uv run ruff format --check .
 ```
+
+## Documentation
+
+See the [documentation index](docs/index.md) for architecture, plans, and the
+project roadmap.

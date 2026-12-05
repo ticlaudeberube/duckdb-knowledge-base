@@ -1,0 +1,371 @@
+# Multi-Turn Chat and Multi-Hop RAG Plan
+
+## Goal
+
+Add usable multi-turn chat to the existing DuckDB Knowledge Base without
+turning the application into an autonomous agent or overflowing the default
+4096-token Ollama context.
+
+The implementation has two bounded capabilities:
+
+1. maintain recent conversation context in DuckDB;
+2. optionally perform one additional retrieval pass for a clearly identified
+   evidence gap.
+
+The MVP does not include an arbitrary retrieval loop, tool calling,
+streaming, summarization, or concurrent DuckDB writers.
+
+## Current baseline
+
+- `ChunkStore` provides persistent chunks and hybrid vector/BM25 search.
+- `ask()` performs one embedding and one retrieval pass.
+- Streamlit stores the transcript only in transient session state.
+- Ollama is external to Docker and is reached through `OLLAMA_HOST_DOCKER`.
+- Default inference uses a 4096-token context and 512 output tokens.
+- The CLI and web app use the same Python package and DuckDB file.
+
+The first deliverable should prove conversation-aware, single-hop chat. A
+rewrite stage and second hop should follow only when evaluation shows that
+they improve answers enough to justify their latency.
+
+## MVP success criteria
+
+- A chat session survives Streamlit reruns and CLI process restarts.
+- Every answer receives a bounded recent transcript.
+- Retrieved passages are the only evidence used for factual claims.
+- `ask()` remains stateless and backward compatible.
+- Final prompts stay within the configured context budget.
+- No unbounded or repeated retrieval loop is possible.
+- Ollama calls are mocked in deterministic unit tests.
+
+## Lean rollout
+
+### Phase 1: persist chat sessions
+
+Add a separate `ConversationStore` instead of extending `ChunkStore` with chat
+responsibilities.
+
+Store only:
+
+- session ID, title, and timestamps;
+- message ID, session ID, role, turn index, content, timestamps;
+- source snapshot identifiers for assistant messages.
+
+Initial operations:
+
+- create or select a session;
+- load a bounded recent window;
+- append a message.
+
+Defer rename, delete, purge, archival, and pagination until real usage requires
+them.
+
+### Phase 2: conversation-aware RAG
+
+Introduce these narrow components:
+
+```text
+ConversationStore
+  |
+ChatService -> RAGPipeline
+                 |
+                 +-> EvidenceRetriever
+                 +-> ContextBuilder
+                 +-> AnswerGenerator
+```
+
+Responsibilities:
+
+- `ConversationStore`: session persistence only.
+- `ChatService`: turn sequencing and session coordination.
+- `EvidenceRetriever`: embedding and hybrid retrieval.
+- `ContextBuilder`: history and passage budgeting.
+- `AnswerGenerator`: Ollama answer generation.
+- `RAGPipeline`: coordinates the stages above.
+
+Recommended API shape:
+
+```python
+def ask(question, settings, store, top_k=6) -> Answer:
+    """Stateless compatibility wrapper."""
+
+
+def ask_chat(
+    session_id,
+    question,
+    settings,
+    conversation_store,
+    chunk_store,
+    top_k=6,
+) -> Answer:
+    """Conversation-aware chat entry point."""
+```
+
+Do not make `ask()` load state implicitly. Streamlit and CLI should construct
+the same `ChatService` and `RAGPipeline`.
+
+### Phase 3: opt-in follow-up rewriting
+
+Add rewriting only after Phase 2 is measured. The rewrite input contains:
+
+- the latest question;
+- at most two to four recent complete turn pairs;
+- no source passages.
+
+Use a fixed JSON response:
+
+```json
+{
+  "standalone_query": "Who founded the company discussed in the prior turn?"
+}
+```
+
+Use a rewrite-specific prompt, low `num_predict`, and a maximum query length.
+
+Fallback behavior:
+
+- Ollama failure: use the original question;
+- empty or malformed output: use the original question;
+- oversized output: use the original question;
+- normalized duplicate: use the original question.
+
+A rewrite must never be sent to the answer model as an instruction.
+
+### Phase 4: evaluate one optional second hop
+
+Do not implement a second hop until rewriting is stable.
+
+If evidence-gap evaluation is positive, require structured output:
+
+```json
+{
+  "needs_second_hop": true,
+  "follow_up_query": "population of the company founded by Ada",
+  "reason": "The first retrieval identifies Ada's company but not population"
+}
+```
+
+The model may propose one follow-up query. Application code decides whether to
+execute it.
+
+Stop retrieval when:
+
+- the maximum of two rounds is reached;
+- no evidence-gap request is produced;
+- the follow-up is empty or oversized;
+- the follow-up duplicates an earlier query;
+- retrieval returns no unseen chunk IDs;
+- merged evidence would exceed the context budget;
+- structured output is malformed.
+
+No tool names or arbitrary commands are accepted from the model.
+
+## Persistence schema
+
+Use the existing DuckDB file, but keep chat persistence in a dedicated store
+class:
+
+```sql
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id VARCHAR PRIMARY KEY,
+    title VARCHAR NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id VARCHAR PRIMARY KEY,
+    session_id VARCHAR NOT NULL REFERENCES chat_sessions(id),
+    turn_index BIGINT NOT NULL,
+    role VARCHAR NOT NULL,
+    content VARCHAR NOT NULL,
+    source_snapshot VARCHAR,
+    created_at TIMESTAMP NOT NULL,
+    UNIQUE (session_id, turn_index)
+);
+```
+
+The implementation must create tables for existing databases during startup or
+provide an explicit migration step.
+
+Session deletion and rename remain deferred.
+
+## Retrieval and provenance
+
+Extend hybrid search results with chunk identity:
+
+```text
+chunk_id
+source
+content
+vector_score
+keyword_score
+combined_score
+```
+
+Deduplicate merged rounds by `chunk_id`, retaining the highest rank/score.
+Final answers should expose:
+
+- original question;
+- rewritten search query, if used;
+- optional second-hop query;
+- chunk IDs and sources used in final context.
+
+Source attribution should include chunk provenance, not only a filename.
+
+## Context budgeting
+
+The 4K context is shared by system instructions, history, evidence, question,
+and output.
+
+Use a conservative token estimate and reserve output tokens. Context priority:
+
+1. system instructions and current question;
+2. highest-ranked deduplicated passages;
+3. bounded recent conversation;
+4. diagnostics.
+
+Initial defaults:
+
+- history: 2 to 4 complete turn pairs;
+- passages per round: 3 to 6;
+- maximum retrieval rounds: 1 initially;
+- answer output: existing `OLLAMA_NUM_PREDICT=512`;
+- rewrite output: at most 128 tokens.
+
+The transcript is conversational context, not evidence. Final prompts must tell
+the model to ground factual claims in retrieved passages and say when the
+passages do not contain an answer.
+
+## Streamlit changes
+
+MVP:
+
+- show active session history;
+- add “New chat”;
+- load messages from DuckDB after reruns;
+- append messages through `ChatService`;
+- keep source display in expandable sections.
+
+Defer:
+
+- session list and selection;
+- rename/delete;
+- rewritten-query diagnostics;
+- streaming and cancellation.
+
+## CLI changes
+
+MVP commands:
+
+```text
+duckdb-knowledge-base chat
+duckdb-knowledge-base chat --session <id>
+duckdb-knowledge-base chat --new
+```
+
+Keep `ask` unchanged and stateless.
+
+## Configuration
+
+Add only configuration justified by implementation phases:
+
+| Environment variable | Suggested default | Purpose |
+|---|---|---|
+| `RAG_HISTORY_TURNS` | `4` | Complete conversation turn pairs |
+| `RAG_MAX_HOPS` | `1` | Maximum retrieval rounds |
+| `RAG_REWRITE_MAX_TOKENS` | `128` | Rewrite response budget |
+| `RAG_CONTEXT_TOKEN_LIMIT` | `4096` | Prompt context ceiling |
+| `RAG_REWRITE_ENABLED` | `false` | Opt-in rewrite experiment |
+
+Existing embedding and DuckDB settings remain unchanged.
+
+## SOLID boundaries
+
+- **SRP:** separate persistence, chat orchestration, retrieval, prompting, and
+  answer generation. Do not place chat persistence in `ChunkStore`.
+- **OCP:** feature-controlled retrieval stages should not require rewriting
+  `ChatService`.
+- **LSP:** use protocols; do not add inheritance solely for Ollama mocks or
+  future providers.
+- **ISP:** use narrow interfaces for embedding, rewriting, retrieval, and answer
+  generation.
+- **DIP:** `ChatService` depends on abstractions and receives concrete stores
+  and pipeline implementations through dependency injection.
+
+Avoid abstractions that exist only for hypothetical future implementations.
+
+## Testing plan
+
+Unit tests:
+
+- session creation and bounded history loading;
+- append ordering and role validation;
+- stateless `ask()` behavior;
+- rewrite success, failure, and malformed output;
+- duplicate rewrite cancellation;
+- chunk-ID de-duplication across rounds;
+- context-budget truncation;
+- source snapshot persistence;
+- CLI session selection;
+- Streamlit active-session state;
+- no second retrieval call in one-hop mode.
+
+Integration tests:
+
+- real DuckDB persistence;
+- real Ollama rewrites and answer generation;
+- real hybrid retrieval for a curated follow-up dataset;
+- no context overflow under configured limits.
+
+Use Ollama mocks for deterministic tests and retain at least one real-Ollama
+suite.
+
+## Evaluation and go/no-go gates
+
+Create a small local evaluation set covering:
+
+- standalone follow-ups;
+- pronoun resolution;
+- entity carry-forward;
+- two-hop questions;
+- unanswerable questions;
+- contradictory passages;
+- multiple source documents.
+
+Record correctness, unsupported claims, source relevance, missing evidence,
+retrieval rounds, latency, context estimate, and duplicate query count.
+
+| Measure | Gate |
+|---|---|
+| Unsupported claim regression | No increase |
+| Context overflow | 0 |
+| Duplicate second-hop executions | 0 |
+| Follow-up improvement over baseline | Demonstrated before enabling rewrite |
+
+Do not enable rewriting or second-hop retrieval globally until measurements
+justify the extra calls.
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| 4K context overflow | Hard token budget and reserved output |
+| Rewrite changes meaning | Feature flag and original-question fallback |
+| Prior claims treated as evidence | Label history as context only |
+| Extra model calls increase latency | Defer rewrite and second hop |
+| Database grows | Bound returned history |
+| Concurrent writers | Preserve sequential use |
+| HNSW persistence instability | Preserve existing index lifecycle |
+| Interfaces diverge | Share `ChatService` and persisted state |
+
+## Deliverables
+
+- chat session tables and store;
+- conversation-aware RAG API;
+- opt-in rewrite stage;
+- optional bounded second hop;
+- chunk-level provenance;
+- CLI and Streamlit MVP;
+- tests and evaluation results;
+- README and architecture updates.

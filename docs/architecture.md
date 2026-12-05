@@ -365,7 +365,7 @@ Supporting multi-hop or multi-turn behavior would require additional design:
 - optional evidence or reasoning aggregation across retrieval passes; and
 - evaluation for when an answer is sufficiently supported before generation.
 
-See [the multi-hop chat implementation plan](./multi-hop-chat-plan.md) for the
+See [the multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) for the
 recommended phased design, DuckDB and Ollama feasibility, rollout sequence,
 testing plan, and risks.
 
