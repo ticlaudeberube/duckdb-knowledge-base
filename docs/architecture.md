@@ -75,8 +75,9 @@ Both Compose services build the same image from `Dockerfile`:
 4. The `src/` package is copied into `/app`.
 5. The default container entrypoint is `duckdb-knowledge-base`.
 
-The Python environment includes Docling, DuckDB, Ollama's Python client,
-python-dotenv, and Streamlit.
+The Docker Python environment includes Docling, DuckDB, Ollama's Python client,
+python-dotenv, and Streamlit. Direct macOS installs use PyMuPDF and Apple Vision
+OCR instead of Docling and PyTorch.
 
 ### `rag` CLI service
 
@@ -229,7 +230,7 @@ the configured schema.
 ```text
 folder argument
   -> iter_documents recursively
-  -> Docling DocumentConverter
+  -> Docling DocumentConverter (Docker) or PyMuPDF + Vision OCR (macOS)
   -> Markdown extraction
   -> text chunking
   -> Ollama document embeddings
@@ -263,9 +264,10 @@ supported document. It is not an incremental document watcher.
 
 ### Parsing and chunking
 
-Docling converts each supported source file into a structured document, and
-the application exports that document to Markdown. `chunk_text()` divides the
-Markdown into passages; empty passages are omitted.
+Docker ingestion converts each supported source file with Docling and exports
+the result to Markdown. Direct macOS ingestion extracts PDF text with PyMuPDF
+and uses Apple Vision OCR for images and scanned PDF pages. `chunk_text()`
+divides the extracted text into passages; empty passages are omitted.
 
 Embedding work is batched. The application sends up to 64 chunks per Ollama
 embedding request, while grouping source/chunk records to keep source replacement
@@ -451,8 +453,9 @@ uv run duckdb-knowledge-base ingest
 uv run duckdb-knowledge-base ask "What are the key findings?"
 ```
 
-Direct local runs require Docling dependencies and Ollama to be available on
-the host.
+Direct macOS runs require PyMuPDF, Apple's Vision framework, and Ollama. Docker
+installs Docling and its Linux CPU dependencies. Other direct local platforms
+can extract text-based PDFs with PyMuPDF; use Docker for image OCR.
 
 ## Security and Trust Boundaries
 

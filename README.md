@@ -1,8 +1,9 @@
 # DuckDB Knowledge Base
 
-A local document question-answering app. Docling extracts PDF and image content,
-Ollama creates embeddings and answers questions, and DuckDB stores chunks and
-performs hybrid vector/full-text retrieval.
+A local document question-answering app. Docling extracts PDF and image content
+in Docker; direct macOS installs use PyMuPDF and Apple's Vision OCR. Ollama
+creates embeddings and answers questions, and DuckDB stores chunks and performs
+hybrid vector/full-text retrieval.
 
 ## Requirements
 
@@ -60,8 +61,11 @@ You can pass a different input folder with `ingest ./my-documents`. The database
 and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
 are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP.
 
-The CLI and web app also work directly with `uv` on platforms where Docling's
-dependencies are available:
+On macOS, direct `uv` ingestion uses PyMuPDF for PDFs and Apple's built-in Vision
+OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on
+Intel Macs. OCR extracts visible text, not image descriptions. On other platforms,
+use Docker for image and scanned-PDF ingestion. The Docker image includes Docling
+and caches its downloaded models between runs.
 
 ```bash
 uv sync

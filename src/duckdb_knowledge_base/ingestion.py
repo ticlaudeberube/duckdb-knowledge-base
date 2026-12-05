@@ -1,8 +1,10 @@
 import logging
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
 import ollama
+import pymupdf
 
 from duckdb_knowledge_base.chunking import chunk_text
 from duckdb_knowledge_base.config import Settings
@@ -12,6 +14,35 @@ from duckdb_knowledge_base.store import ChunkStore
 LOGGER = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 BATCH_SIZE = 64
+
+
+def extract_image_text(filepath: Path) -> str:
+    try:
+        from ocrmac import ocrmac
+    except ImportError as error:
+        raise RuntimeError(
+            "Image OCR is unavailable. On macOS, run `uv sync`; otherwise use "
+            "`docker compose run --rm rag ingest`."
+        ) from error
+
+    annotations = ocrmac.OCR(str(filepath), recognition_level="fast").recognize()
+    return "\n".join(text.strip() for text, _, _ in annotations if text.strip())
+
+
+def extract_pdf_text(filepath: Path) -> str:
+    with pymupdf.open(filepath) as document:
+        pages = []
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for page_number, page in enumerate(document, start=1):
+                text = page.get_text("text").strip()
+                if not text:
+                    image_path = Path(temp_dir) / f"page-{page_number}.png"
+                    page.get_pixmap(dpi=144).save(str(image_path))
+                    text = extract_image_text(image_path)
+                if text:
+                    pages.append(f"## Page {page_number}\n{text}")
+    markdown = "\n\n".join(pages)
+    return markdown
 
 
 def iter_documents(folder: Path) -> Iterator[Path]:
@@ -51,7 +82,6 @@ def _embed_and_store_sources(
                 f"{settings.embedding_dimensions}-dimensional vectors"
             )
         embeddings.extend(batch_embeddings)
-
     offset = 0
     for source, chunks in sources:
         source_embeddings = embeddings[offset : offset + len(chunks)]
@@ -67,9 +97,16 @@ def _embed_and_store_sources(
 
 
 def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
-    from docling.document_converter import DocumentConverter
-
-    converter = DocumentConverter()
+    try:
+        from docling.document_converter import DocumentConverter
+    except (ImportError, OSError) as error:
+        converter = None
+        LOGGER.warning(
+            "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR where available.",
+            error,
+        )
+    else:
+        converter = DocumentConverter()
     ollama_client = ollama.Client(host=settings.ollama_host)
     indexed = 0
     pending_sources: list[tuple[str, list[str]]] = []
@@ -87,8 +124,16 @@ def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
     try:
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
-            result = converter.convert(str(filepath))
-            markdown = result.document.export_to_markdown()
+            if converter is not None:
+                result = converter.convert(str(filepath))
+                markdown = result.document.export_to_markdown()
+            elif filepath.suffix.lower() == ".pdf":
+                markdown = extract_pdf_text(filepath)
+            else:
+                markdown = extract_image_text(filepath)
+            if not markdown.strip():
+                LOGGER.warning("No text found; skipping %s", filepath)
+                continue
             chunks = [chunk for chunk in chunk_text(markdown) if chunk.strip()]
             source = str(filepath.resolve())
 
