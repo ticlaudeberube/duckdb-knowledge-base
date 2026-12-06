@@ -87,3 +87,55 @@ def test_ask_reports_ollama_chat_failure(monkeypatch):
 
     with pytest.raises(RuntimeError, match="Could not generate an answer"):
         ask("Question", settings, FakeStore())
+
+
+def test_ask_accepts_injected_query_embedder_answer_generator_and_retriever():
+    class FakeEmbedder:
+        def embed_query(self, text):
+            assert text == "Question"
+            return [1.0, 0.0, 0.0]
+
+    class FakeGenerator:
+        def generate_answer(self, question, context, context_length, max_output_tokens):
+            assert question == "Question"
+            assert "Relevant passage" in context
+            assert context_length == 4096
+            assert max_output_tokens == 512
+            return "Injected answer"
+
+    class FakeRetriever:
+        def search_with_ids(self, query, embedding, top_k):
+            assert query == "Question"
+            assert embedding == [1.0, 0.0, 0.0]
+            assert top_k == 2
+            return [
+                ChunkSearchResult(
+                    chunk_id=7,
+                    source="/docs/injected.pdf",
+                    content="Relevant passage",
+                    score=0.95,
+                )
+            ]
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=3,
+        chat_model="test-chat",
+        context_length=4096,
+        max_output_tokens=512,
+    )
+
+    answer = ask(
+        "Question",
+        settings,
+        object(),
+        top_k=2,
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+        retriever=FakeRetriever(),
+    )
+
+    assert answer.text == "Injected answer"
+    assert answer.sources == ["/docs/injected.pdf"]
+    assert answer.chunk_ids == [7]

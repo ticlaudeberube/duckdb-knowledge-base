@@ -4,6 +4,7 @@ import ollama
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.embeddings import format_embedding_input
+from duckdb_knowledge_base.protocols import AnswerGenerator, ChunkRetriever, QueryEmbedder
 from duckdb_knowledge_base.store import ChunkStore
 
 
@@ -14,62 +15,112 @@ class Answer:
     chunk_ids: list[int] | None = None
 
 
-def ask(question: str, settings: Settings, store: ChunkStore, top_k: int = 6) -> Answer:
+class OllamaQueryEmbedder:
+    def __init__(self, host: str, model: str, dimensions: int) -> None:
+        self._client = ollama.Client(host=host)
+        self._model = model
+        self._dimensions = dimensions
+
+    def embed_query(self, text: str) -> list[float]:
+        try:
+            response = self._client.embed(
+                model=self._model,
+                input=format_embedding_input(text, self._model, "query"),
+            )
+        except (ollama.RequestError, ollama.ResponseError) as error:
+            raise RuntimeError(
+                f"Could not embed the query with Ollama model {self._model!r}: {error}"
+            ) from error
+        if not response.embeddings:
+            raise RuntimeError(f"Ollama model {self._model!r} returned no query embedding")
+        embedding = response.embeddings[0]
+        if len(embedding) != self._dimensions:
+            raise ValueError(
+                f"Embedding model {self._model!r} returned a vector with "
+                f"{len(embedding)} dimensions; expected {self._dimensions}"
+            )
+        return embedding
+
+
+class OllamaAnswerGenerator:
+    def __init__(self, host: str, model: str) -> None:
+        self._client = ollama.Client(host=host)
+        self._model = model
+
+    def generate_answer(
+        self,
+        question: str,
+        context: str,
+        context_length: int,
+        max_output_tokens: int,
+    ) -> str:
+        try:
+            response = self._client.chat(
+                model=self._model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            "Answer using only the context below. If the context does not contain "
+                            "the answer, say so.\n\n"
+                            f"Context:\n{context}\n\nQuestion: {question}"
+                        ),
+                    }
+                ],
+                options={
+                    "num_ctx": context_length,
+                    "num_predict": max_output_tokens,
+                },
+            )
+        except (ollama.RequestError, ollama.ResponseError) as error:
+            raise RuntimeError(
+                f"Could not generate an answer with Ollama model {self._model!r}: {error}"
+            ) from error
+        return response.message.content
+
+
+def ask(
+    question: str,
+    settings: Settings,
+    store: ChunkStore,
+    top_k: int = 6,
+    *,
+    query_embedder: QueryEmbedder | None = None,
+    answer_generator: AnswerGenerator | None = None,
+    retriever: ChunkRetriever | None = None,
+) -> Answer:
     if not question.strip():
         raise ValueError("Question must not be empty")
     if top_k < 1:
         raise ValueError("top_k must be positive")
 
-    client = ollama.Client(host=settings.ollama_host)
-    try:
-        embedding_response = client.embed(
-            model=settings.embedding_model,
-            input=format_embedding_input(question, settings.embedding_model, "query"),
-        )
-    except (ollama.RequestError, ollama.ResponseError) as error:
-        raise RuntimeError(
-            f"Could not embed the query with Ollama model {settings.embedding_model!r}: {error}"
-        ) from error
-    embeddings = embedding_response.embeddings
-    if not embeddings:
-        raise RuntimeError(f"Ollama model {settings.embedding_model!r} returned no query embedding")
-    query_embedding = embeddings[0]
-    if len(query_embedding) != settings.embedding_dimensions:
-        raise ValueError(
-            f"Embedding model {settings.embedding_model!r} returned a vector with "
-            f"{len(query_embedding)} dimensions; expected {settings.embedding_dimensions}"
-        )
-    results = store.search_with_ids(question, query_embedding, top_k)
+    query_embedder = query_embedder or OllamaQueryEmbedder(
+        settings.ollama_host,
+        settings.embedding_model,
+        settings.embedding_dimensions,
+    )
+    retriever = retriever or store
+
+    query_embedding = query_embedder.embed_query(question)
+    results = retriever.search_with_ids(question, query_embedding, top_k)
     context = "\n\n---\n\n".join(
         f"Chunk {chunk_id}\nFile: {source}\n{content}"
         for chunk_id, source, content, _score in (
             (result.chunk_id, result.source, result.content, result.score) for result in results
         )
     )
-    try:
-        response = client.chat(
-            model=settings.chat_model,
-            messages=[
-                {
-                    "role": "user",
-                    "content": (
-                        "Answer using only the context below. If the context does not contain "
-                        "the answer, say so.\n\n"
-                        f"Context:\n{context}\n\nQuestion: {question}"
-                    ),
-                }
-            ],
-            options={
-                "num_ctx": settings.context_length,
-                "num_predict": settings.max_output_tokens,
-            },
-        )
-    except (ollama.RequestError, ollama.ResponseError) as error:
-        raise RuntimeError(
-            f"Could not generate an answer with Ollama model {settings.chat_model!r}: {error}"
-        ) from error
+    answer_generator = answer_generator or OllamaAnswerGenerator(
+        settings.ollama_host,
+        settings.chat_model,
+    )
+    text = answer_generator.generate_answer(
+        question,
+        context,
+        settings.context_length,
+        settings.max_output_tokens,
+    )
     return Answer(
-        text=response.message.content,
+        text=text,
         sources=list(dict.fromkeys(result.source for result in results)),
         chunk_ids=[result.chunk_id for result in results],
     )

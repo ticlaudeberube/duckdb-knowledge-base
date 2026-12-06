@@ -268,7 +268,7 @@ Compose 5.0.2:
 
 - `uv sync --locked`: passed
 - `docker compose config --quiet`: passed
-- `uv run pytest`: 32 passed
+- `uv run pytest`: 33 passed
 - `uv run ruff check src tests`: passed
 - `uv run ruff format --check src tests`: passed
 - `uv run ruff check .`: passed
