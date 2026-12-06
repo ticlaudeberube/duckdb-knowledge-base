@@ -268,7 +268,7 @@ Compose 5.0.2:
 
 - `uv sync --locked`: passed
 - `docker compose config --quiet`: passed
-- `uv run pytest`: 28 passed
+- `uv run pytest`: 32 passed
 - `uv run ruff check src tests`: passed
 - `uv run ruff format --check src tests`: passed
 - `uv run ruff check .`: passed
@@ -349,7 +349,7 @@ external Ollama instance was not configured in this review environment.
 
 1. **Finding ID:** F-004
 2. **Severity:** Minor
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Test suite and release evidence
 5. **Reproducible behavior or evidence:** Existing tests validate store, chunking,
    upload validation, and configuration basics, but do not include a fixed retrieval
@@ -360,8 +360,12 @@ external Ollama instance was not configured in this review environment.
 7. **Smallest fix:** Add a small fixed evaluation corpus and deterministic mocked
    Ollama tests first; then add source-removal, malformed-extraction, and Docker
    startup smoke coverage.
-8. **Verification test:** Run the added corpus and assert the gates in this plan; run
-   the mocked Ollama failure tests and source-removal test.
+8. **Verification test:** Passed `test_fixed_retrieval_corpus_meets_quality_gates`,
+   `test_unrelated_query_corpus_is_answered_as_insufficient`,
+   `test_ask_reports_ollama_embedding_failure`,
+   `test_ask_reports_ollama_chat_failure`,
+   `test_ingest_folder_reconciles_removed_sources`, and
+   `test_failed_extraction_retains_existing_source`.
 9. **Milestone or follow-up owner:** Before multi-hop or rewrite implementation.
 
 ### Documentation consistency

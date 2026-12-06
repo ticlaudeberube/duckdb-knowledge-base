@@ -1,5 +1,8 @@
 from types import SimpleNamespace
 
+import ollama
+import pytest
+
 from duckdb_knowledge_base.rag import Answer, ask
 from duckdb_knowledge_base.store import ChunkSearchResult
 
@@ -40,3 +43,47 @@ def test_ask_returns_chunk_provenance(monkeypatch):
     assert answer.text == "Grounded answer"
     assert answer.sources == ["/docs/guide.pdf"]
     assert answer.chunk_ids == [42]
+
+
+def test_ask_reports_ollama_embedding_failure(monkeypatch):
+    class FakeClient:
+        def embed(self, **_kwargs):
+            raise ollama.RequestError("Ollama unavailable")
+
+    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=3,
+    )
+
+    with pytest.raises(RuntimeError, match="Could not embed the query"):
+        ask("Question", settings, object())
+
+
+def test_ask_reports_ollama_chat_failure(monkeypatch):
+    class FakeClient:
+        def embed(self, **_kwargs):
+            return SimpleNamespace(embeddings=[[1.0, 0.0, 0.0]])
+
+        def chat(self, **_kwargs):
+            raise ollama.ResponseError("Model unavailable", status_code=503)
+
+    class FakeStore:
+        def search_with_ids(self, _question, _embedding, _top_k):
+            return []
+
+    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=3,
+        chat_model="test-chat",
+        context_length=4096,
+        max_output_tokens=512,
+    )
+
+    with pytest.raises(RuntimeError, match="Could not generate an answer"):
+        ask("Question", settings, FakeStore())
