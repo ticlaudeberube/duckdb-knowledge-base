@@ -11,6 +11,7 @@ from duckdb_knowledge_base.store import ChunkStore
 class Answer:
     text: str
     sources: list[str]
+    chunk_ids: list[int] | None = None
 
 
 def ask(question: str, settings: Settings, store: ChunkStore, top_k: int = 6) -> Answer:
@@ -29,9 +30,12 @@ def ask(question: str, settings: Settings, store: ChunkStore, top_k: int = 6) ->
             f"Embedding model {settings.embedding_model!r} returned a vector with "
             f"{len(query_embedding)} dimensions; expected {settings.embedding_dimensions}"
         )
-    results = store.search(question, query_embedding, top_k)
+    results = store.search_with_ids(question, query_embedding, top_k)
     context = "\n\n---\n\n".join(
-        f"File: {source}\n{content}" for source, content, _score in results
+        f"Chunk {chunk_id}\nFile: {source}\n{content}"
+        for chunk_id, source, content, _score in (
+            (result.chunk_id, result.source, result.content, result.score) for result in results
+        )
     )
     response = client.chat(
         model=settings.chat_model,
@@ -52,5 +56,6 @@ def ask(question: str, settings: Settings, store: ChunkStore, top_k: int = 6) ->
     )
     return Answer(
         text=response.message.content,
-        sources=list(dict.fromkeys(source for source, _content, _score in results)),
+        sources=list(dict.fromkeys(result.source for result in results)),
+        chunk_ids=[result.chunk_id for result in results],
     )

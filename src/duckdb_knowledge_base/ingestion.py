@@ -99,19 +99,30 @@ def _embed_and_store_sources(
 def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
     try:
         from docling.document_converter import DocumentConverter
+
+        try:
+            converter = DocumentConverter()
+        except Exception as error:  # noqa: BLE001 - third-party converter initialization varies
+            converter = None
+            LOGGER.warning(
+                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+                "where available.",
+                error,
+            )
     except (ImportError, OSError) as error:
         converter = None
         LOGGER.warning(
-            "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR where available.",
+            "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+            "where available.",
             error,
         )
-    else:
-        converter = DocumentConverter()
     ollama_client = ollama.Client(host=settings.ollama_host)
     indexed = 0
     pending_sources: list[tuple[str, list[str]]] = []
     pending_chunk_count = 0
     files = list(iter_documents(folder))
+    retained_sources = {str(filepath.resolve()) for filepath in files}
+    failed_count = 0
 
     def flush_pending() -> None:
         nonlocal indexed, pending_chunk_count
@@ -124,18 +135,37 @@ def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
     try:
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
-            if converter is not None:
-                result = converter.convert(str(filepath))
-                markdown = result.document.export_to_markdown()
-            elif filepath.suffix.lower() == ".pdf":
-                markdown = extract_pdf_text(filepath)
-            else:
-                markdown = extract_image_text(filepath)
+            source = str(filepath.resolve())
+            try:
+                if converter is not None:
+                    try:
+                        result = converter.convert(str(filepath))
+                        markdown = result.document.export_to_markdown()
+                    except Exception as docling_error:  # noqa: BLE001 - fallback must cover Docling failures
+                        LOGGER.warning(
+                            "Docling failed for %s (%s); attempting the native fallback",
+                            filepath,
+                            docling_error,
+                        )
+                        if filepath.suffix.lower() == ".pdf":
+                            markdown = extract_pdf_text(filepath)
+                        else:
+                            markdown = extract_image_text(filepath)
+                elif filepath.suffix.lower() == ".pdf":
+                    markdown = extract_pdf_text(filepath)
+                else:
+                    markdown = extract_image_text(filepath)
+            except Exception as error:
+                failed_count += 1
+                LOGGER.exception("Extraction failed for %s; retaining existing chunks", filepath)
+                LOGGER.debug("Extraction error details: %s", error)
+                continue
             if not markdown.strip():
-                LOGGER.warning("No text found; skipping %s", filepath)
+                LOGGER.warning("No text found; removing stale chunks for %s", filepath)
+                with store.replace_source(source):
+                    pass
                 continue
             chunks = [chunk for chunk in chunk_text(markdown) if chunk.strip()]
-            source = str(filepath.resolve())
 
             if pending_sources and pending_chunk_count + len(chunks) > BATCH_SIZE:
                 flush_pending()
@@ -150,10 +180,16 @@ def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
             if pending_chunk_count >= BATCH_SIZE:
                 flush_pending()
         flush_pending()
+        store.reconcile_sources(retained_sources)
     finally:
         try:
             store.refresh_fts_index()
         finally:
             store.create_vector_index()
-    LOGGER.info("Indexed %d chunks from %s", indexed, folder)
+    LOGGER.info(
+        "Indexed %d chunks from %s; %d files failed extraction",
+        indexed,
+        folder,
+        failed_count,
+    )
     return indexed

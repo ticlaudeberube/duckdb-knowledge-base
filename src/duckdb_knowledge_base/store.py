@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Self, TypeAlias
 
@@ -7,6 +8,14 @@ import duckdb
 
 ChunkRow: TypeAlias = tuple[str, str, list[float]]
 SearchResult: TypeAlias = tuple[str, str, float]
+
+
+@dataclass(frozen=True)
+class ChunkSearchResult:
+    chunk_id: int
+    source: str
+    content: str
+    score: float
 
 
 class ChunkStore:
@@ -76,6 +85,27 @@ class ChunkStore:
     def refresh_fts_index(self) -> None:
         self._connection.execute("PRAGMA create_fts_index('chunks', 'id', 'content', overwrite=1);")
 
+    def reconcile_sources(self, retained_sources: set[str]) -> int:
+        rows = self._connection.execute("SELECT DISTINCT source FROM chunks").fetchall()
+        stale_sources = [str(row[0]) for row in rows if str(row[0]) not in retained_sources]
+        if not stale_sources:
+            return 0
+        self._connection.execute("BEGIN TRANSACTION;")
+        try:
+            deleted = 0
+            for source in stale_sources:
+                before = self._connection.execute(
+                    "SELECT COUNT(*) FROM chunks WHERE source = ?", [source]
+                ).fetchone()[0]
+                self._connection.execute("DELETE FROM chunks WHERE source = ?", [source])
+                deleted += int(before)
+        except BaseException:
+            self._connection.execute("ROLLBACK;")
+            raise
+        else:
+            self._connection.execute("COMMIT;")
+        return deleted
+
     def stats(self) -> tuple[int, int]:
         chunk_count, source_count = self._connection.execute(
             "SELECT COUNT(*), COUNT(DISTINCT source) FROM chunks"
@@ -83,6 +113,14 @@ class ChunkStore:
         return int(chunk_count), int(source_count)
 
     def search(self, query: str, query_embedding: list[float], top_k: int) -> list[SearchResult]:
+        return [
+            (result.source, result.content, result.score)
+            for result in self.search_with_ids(query, query_embedding, top_k)
+        ]
+
+    def search_with_ids(
+        self, query: str, query_embedding: list[float], top_k: int
+    ) -> list[ChunkSearchResult]:
         if len(query_embedding) != self._embedding_dimensions:
             raise ValueError(f"Query embedding must have {self._embedding_dimensions} dimensions")
         count = self._connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
@@ -137,6 +175,7 @@ class ChunkStore:
                 GROUP BY id, source, content
             )
             SELECT
+                id,
                 source,
                 content,
                 ((COALESCE(vec_score, -1) + 1) / 2) * 0.7
@@ -154,4 +193,12 @@ class ChunkStore:
                 top_k,
             ],
         ).fetchall()
-        return [(source, content, float(score)) for source, content, score in rows]
+        return [
+            ChunkSearchResult(
+                chunk_id=int(chunk_id),
+                source=source,
+                content=content,
+                score=float(score),
+            )
+            for chunk_id, source, content, score in rows
+        ]

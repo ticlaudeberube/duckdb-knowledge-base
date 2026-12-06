@@ -7,6 +7,7 @@ import pymupdf
 
 from duckdb_knowledge_base import ingestion
 from duckdb_knowledge_base.ingestion import _embed_and_store_sources, extract_image_text
+from duckdb_knowledge_base.store import ChunkStore
 
 
 def test_embed_and_store_sources_batches_chunks_across_files():
@@ -119,6 +120,66 @@ def test_ingest_folder_falls_back_when_docling_cannot_import(monkeypatch, tmp_pa
         def create_vector_index(self):
             pass
 
+        def reconcile_sources(self, _retained_sources):
+            return 0
+
     settings = SimpleNamespace(ollama_host="http://localhost:11434")
     assert ingestion.ingest_folder(tmp_path, settings, FakeStore()) == 1
     assert parsed_files == [document]
+
+
+def test_ingest_folder_reconciles_removed_sources(monkeypatch, tmp_path):
+    database_path = tmp_path / "rag.duckdb"
+    removed_source = str((tmp_path / "removed.pdf").resolve())
+    original_import = builtins.__import__
+    with ChunkStore(database_path, embedding_dimensions=2, memory_limit="1GB") as store:
+        with store.replace_source(removed_source):
+            store.insert_chunks([(removed_source, "Stale passage", [1.0, 0.0])])
+
+        monkeypatch.setattr(
+            builtins,
+            "__import__",
+            lambda name, *args, **kwargs: (
+                (_ for _ in ()).throw(ModuleNotFoundError("Docling unavailable"))
+                if name == "docling.document_converter"
+                else original_import(name, *args, **kwargs)
+            ),
+        )
+        monkeypatch.setattr(ingestion.ollama, "Client", lambda **_kwargs: object())
+
+        settings = SimpleNamespace(ollama_host="http://localhost:11434")
+        assert ingestion.ingest_folder(tmp_path, settings, store) == 0
+
+        assert store.stats() == (0, 0)
+
+
+def test_failed_extraction_retains_existing_source(monkeypatch, tmp_path):
+    document = tmp_path / "document.pdf"
+    document.touch()
+    database_path = tmp_path / "rag.duckdb"
+    source = str(document.resolve())
+    original_import = builtins.__import__
+
+    monkeypatch.setattr(
+        builtins,
+        "__import__",
+        lambda name, *args, **kwargs: (
+            (_ for _ in ()).throw(ModuleNotFoundError("Docling unavailable"))
+            if name == "docling.document_converter"
+            else original_import(name, *args, **kwargs)
+        ),
+    )
+    monkeypatch.setattr(
+        ingestion,
+        "extract_pdf_text",
+        lambda _filepath: (_ for _ in ()).throw(RuntimeError("malformed PDF")),
+    )
+    monkeypatch.setattr(ingestion.ollama, "Client", lambda **_kwargs: object())
+
+    with ChunkStore(database_path, embedding_dimensions=2, memory_limit="1GB") as store:
+        with store.replace_source(source):
+            store.insert_chunks([(source, "Existing passage", [1.0, 0.0])])
+
+        settings = SimpleNamespace(ollama_host="http://localhost:11434")
+        assert ingestion.ingest_folder(tmp_path, settings, store) == 0
+        assert store.stats() == (1, 1)

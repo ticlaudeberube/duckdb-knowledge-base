@@ -68,3 +68,31 @@ def test_stats_reports_chunks_and_distinct_sources(tmp_path: Path) -> None:
             store.insert_chunks([("second.pdf", "Third passage", [0.0, 0.0, 1.0])])
 
         assert store.stats() == (3, 2)
+
+
+def test_reconcile_sources_removes_only_unretained_sources(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("kept.pdf"):
+            store.insert_chunks([("kept.pdf", "Keep me", [1.0, 0.0, 0.0])])
+        with store.replace_source("removed.pdf"):
+            store.insert_chunks([("removed.pdf", "Remove me", [0.0, 1.0, 0.0])])
+
+        deleted = store.reconcile_sources({"kept.pdf"})
+
+        assert deleted == 1
+        assert store.stats() == (1, 1)
+
+
+def test_search_with_ids_exposes_chunk_provenance(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("source.pdf"):
+            store.insert_chunks([("source.pdf", "Provenance passage", [1.0, 0.0, 0.0])])
+        store.refresh_fts_index()
+
+        results = store.search_with_ids("Provenance", [1.0, 0.0, 0.0], top_k=1)
+
+    assert len(results) == 1
+    assert results[0].chunk_id > 0
+    assert results[0].source == "source.pdf"

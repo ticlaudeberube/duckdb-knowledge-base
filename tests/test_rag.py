@@ -1,0 +1,42 @@
+from types import SimpleNamespace
+
+from duckdb_knowledge_base.rag import Answer, ask
+from duckdb_knowledge_base.store import ChunkSearchResult
+
+
+def test_ask_returns_chunk_provenance(monkeypatch):
+    class FakeClient:
+        def embed(self, **_kwargs):
+            return SimpleNamespace(embeddings=[[1.0, 0.0, 0.0]])
+
+        def chat(self, **_kwargs):
+            return SimpleNamespace(message=SimpleNamespace(content="Grounded answer"))
+
+    class FakeStore:
+        def search_with_ids(self, _question, _embedding, _top_k):
+            return [
+                ChunkSearchResult(
+                    chunk_id=42,
+                    source="/docs/guide.pdf",
+                    content="Relevant passage",
+                    score=0.9,
+                )
+            ]
+
+    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=3,
+        chat_model="test-chat",
+        context_length=4096,
+        max_output_tokens=512,
+    )
+
+    answer = ask("Question", settings, FakeStore())
+
+    assert isinstance(answer, Answer)
+    assert answer.text == "Grounded answer"
+    assert answer.sources == ["/docs/guide.pdf"]
+    assert answer.chunk_ids == [42]

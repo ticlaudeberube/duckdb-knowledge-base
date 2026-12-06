@@ -268,7 +268,9 @@ Compose 5.0.2:
 
 - `uv sync --locked`: passed
 - `docker compose config --quiet`: passed
-- `uv run pytest`: 23 passed
+- `uv run pytest`: 28 passed
+- `uv run ruff check src tests`: passed
+- `uv run ruff format --check src tests`: passed
 - `uv run ruff check .`: passed
 - `uv run ruff format --check .`: passed
 - `docker compose build`: passed for both `rag` and `web`
@@ -284,7 +286,7 @@ external Ollama instance was not configured in this review environment.
 
 1. **Finding ID:** F-001
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Ingestion and chunk lifecycle
 5. **Reproducible behavior or evidence:** Index a supported file, remove that file
    from `RAG_INGEST_DIR`, and run ingestion again. [ingestion.py](/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/src/duckdb_knowledge_base/ingestion.py)
@@ -307,7 +309,7 @@ external Ollama instance was not configured in this review environment.
 
 1. **Finding ID:** F-002
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Docling initialization and per-file ingestion
 5. **Reproducible behavior or evidence:** A `DocumentConverter()` initialization error
    or `converter.convert()` exception aborts `ingest_folder()`. Pending sources are
@@ -330,7 +332,7 @@ external Ollama instance was not configured in this review environment.
 
 1. **Finding ID:** F-003
 2. **Severity:** Minor
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Retrieval provenance and answer API
 5. **Reproducible behavior or evidence:** `SearchResult` contains source, content, and
    score, but the public `Answer` shape exposes only answer text and filenames. Chunk
