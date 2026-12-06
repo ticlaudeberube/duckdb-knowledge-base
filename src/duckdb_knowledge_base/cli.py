@@ -1,10 +1,18 @@
 import argparse
+import json
 import logging
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
+from duckdb_knowledge_base.evaluation import (
+    calculate_metrics,
+    compare_evaluations,
+    load_evaluation_cases,
+    run_evaluation,
+)
 from duckdb_knowledge_base.ingestion import ingest_folder
 from duckdb_knowledge_base.rag import ask_chat, create_rag_pipeline
 from duckdb_knowledge_base.store import ChunkStore
@@ -36,6 +44,16 @@ def build_parser() -> argparse.ArgumentParser:
     chat_parser.add_argument("--session", dest="session_id")
     chat_parser.add_argument("--new", action="store_true", help="Create a new chat session")
     chat_parser.add_argument("--top-k", type=int)
+
+    evaluate_parser = commands.add_parser(
+        "evaluate-multi-hop",
+        help="Compare single-hop and feature-gated two-hop retrieval",
+    )
+    evaluate_parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=Path("docs/evaluations/multi-hop-corpus.json"),
+    )
     return parser
 
 
@@ -43,6 +61,56 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
+
+    if args.command == "evaluate-multi-hop":
+        cases = load_evaluation_cases(args.corpus)
+
+        def context_limit(case) -> int:
+            del case
+            return max(
+                settings.prompt_min_chars,
+                (settings.context_length - settings.max_output_tokens)
+                * settings.prompt_chars_per_token,
+            )
+
+        single_settings = replace(
+            settings,
+            multi_hop_enabled=False,
+            max_hops=1,
+        )
+        two_hop_settings = replace(
+            settings,
+            multi_hop_enabled=True,
+            max_hops=2,
+        )
+        with ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+        ) as store:
+            single_pipeline = create_rag_pipeline(single_settings, store)
+            single_runs = run_evaluation(
+                cases,
+                lambda case: single_pipeline.ask(case.question),
+                context_limit_chars=context_limit,
+            )
+            two_hop_pipeline = create_rag_pipeline(two_hop_settings, store)
+            two_hop_runs = run_evaluation(
+                cases,
+                lambda case: two_hop_pipeline.ask(case.question),
+                context_limit_chars=context_limit,
+            )
+
+        single_metrics = calculate_metrics(cases, single_runs)
+        two_hop_metrics = calculate_metrics(cases, two_hop_runs)
+        print(
+            json.dumps(
+                compare_evaluations(single_metrics, two_hop_metrics),
+                indent=2,
+            )
+        )
+        return
 
     with ChunkStore(
         settings.database_path,

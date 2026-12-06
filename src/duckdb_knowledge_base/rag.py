@@ -22,6 +22,7 @@ class Answer:
     sources: list[str]
     chunk_ids: list[int] | None = None
     follow_up_query: str | None = None
+    context_chars: int | None = None
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,7 @@ class RAGPipeline:
             sources=list(dict.fromkeys(result.source for result in results)),
             chunk_ids=[result.chunk_id for result in results],
             follow_up_query=follow_up_query,
+            context_chars=len(context),
         )
 
 

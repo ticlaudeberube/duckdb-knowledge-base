@@ -372,9 +372,10 @@ It does not yet implement query rewriting. The follow-up query comes directly
 from structured evidence-gap detection. Query rewriting and broader retrieval
 loops remain deferred until they demonstrate measured benefit.
 
-See [the multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) for the
-recommended phased design, DuckDB and Ollama feasibility, rollout sequence,
-testing plan, and risks.
+See [Multi-hop retrieval usage](./multi-hop-usage.md) for enablement,
+runtime flow, stopping rules, live evaluation, and activation criteria.
+The [multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) contains
+the phased design, deferred rewrite work, rollout sequence, and risks.
 
 ## Streamlit Application Architecture
 

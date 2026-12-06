@@ -331,6 +331,19 @@ suite.
 
 ## Evaluation and go/no-go gates
 
+Automate corpus execution with:
+
+```bash
+uv run duckdb-knowledge-base evaluate-multi-hop \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```
+
+The evaluator runs the same corpus through single-hop and feature-gated
+two-hop pipelines and reports source recall, MRR, answer-term matching,
+latency, follow-up count, duplicate follow-up count, and context-overflow
+count. Unit tests automate malformed, duplicate, no-unseen-chunk,
+one-round, and context-budget stop behavior.
+
 Create a small local evaluation set covering:
 
 - standalone follow-ups;

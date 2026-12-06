@@ -126,3 +126,10 @@ The follow-up stops if it is empty, oversized, duplicated, malformed,
 returns no unseen chunk, or would exceed the prompt context budget. Query
 rewriting remains deferred; the follow-up query is proposed directly from
 the evidence-gap decision.
+
+Automated A/B evaluation is available through:
+
+```bash
+uv run duckdb-knowledge-base evaluate-multi-hop \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```

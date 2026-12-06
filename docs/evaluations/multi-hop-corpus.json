@@ -1,0 +1,25 @@
+{
+  "cases": [
+    {
+      "id": "entity-carry-forward",
+      "category": "pronoun-resolution",
+      "question": "How many employees does the company founded by Ada have?",
+      "expected_sources": ["employees.pdf"],
+      "expected_answer_terms": ["employees"]
+    },
+    {
+      "id": "standalone-follow-up",
+      "category": "standalone-follow-up",
+      "question": "Where was the company founded?",
+      "expected_sources": ["company.pdf"],
+      "expected_answer_terms": ["founded"]
+    },
+    {
+      "id": "unrelated",
+      "category": "unanswerable",
+      "question": "What is the recipe for pasta?",
+      "expected_sources": [],
+      "expected_answer_terms": ["does not contain"]
+    }
+  ]
+}

@@ -87,6 +87,17 @@ uv run duckdb-knowledge-base chat --session <session-id>
 uv run duckdb-knowledge-base chat --new
 ```
 
+Run the feature-gated multi-hop evaluation against a corpus:
+
+```bash
+uv run duckdb-knowledge-base evaluate-multi-hop \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```
+
+The command compares single-hop and two-hop runs using the same DuckDB index and
+reports source recall, MRR, answer-term matching, latency, follow-up count,
+duplicate follow-up count, and context-overflow count.
+
 The same conversation history is available in the Streamlit interface. Sessions
 are stored in the configured DuckDB database and recent complete turn pairs are
 bounded by `RAG_HISTORY_TURNS`.
@@ -125,6 +136,9 @@ sufficient RAM. The default is `4GB`.
 | `RAG_MULTI_HOP_ENABLED` | `false` | Enable at most one evidence-gap follow-up retrieval |
 | `RAG_MAX_HOPS` | `1` | Maximum retrieval rounds; allowed values are `1` or `2` |
 | `RAG_FOLLOW_UP_MAX_CHARS` | `256` | Maximum follow-up query length |
+
+See [Multi-Hop Retrieval Usage](docs/multi-hop-usage.md) for enablement,
+runtime flow, stop rules, live evaluation, and activation criteria.
 
 Changing the embedding model or dimensions for an existing database requires
 rebuilding the database with a matching schema and embeddings.

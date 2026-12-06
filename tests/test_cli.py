@@ -12,3 +12,13 @@ def test_chat_parser_supports_session_and_new_flags() -> None:
     assert continuing.top_k == 4
     assert new.command == "chat"
     assert new.new is True
+
+
+def test_evaluation_parser_accepts_corpus_path(tmp_path) -> None:
+    parser = build_parser()
+    corpus = tmp_path / "corpus.json"
+
+    args = parser.parse_args(["evaluate-multi-hop", "--corpus", str(corpus)])
+
+    assert args.command == "evaluate-multi-hop"
+    assert args.corpus == corpus
