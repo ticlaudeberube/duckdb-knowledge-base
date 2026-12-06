@@ -1,3 +1,5 @@
+import json
+import re
 from dataclasses import dataclass
 
 import ollama
@@ -5,7 +7,12 @@ import ollama
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ChatMessage, ChatService, ConversationStore
 from duckdb_knowledge_base.embeddings import format_embedding_input
-from duckdb_knowledge_base.protocols import AnswerGenerator, ChunkRetriever, QueryEmbedder
+from duckdb_knowledge_base.protocols import (
+    AnswerGenerator,
+    ChunkRetriever,
+    EvidenceGapDetector,
+    QueryEmbedder,
+)
 from duckdb_knowledge_base.store import ChunkRetrieverAdapter, ChunkStore
 
 
@@ -14,6 +21,74 @@ class Answer:
     text: str
     sources: list[str]
     chunk_ids: list[int] | None = None
+    follow_up_query: str | None = None
+
+
+@dataclass(frozen=True)
+class EvidenceGap:
+    needs_second_hop: bool
+    follow_up_query: str | None
+
+
+class OllamaEvidenceGapDetector:
+    def __init__(self, host: str, model: str, max_output_tokens: int) -> None:
+        self._client = ollama.Client(host=host)
+        self._model = model
+        self._max_output_tokens = max_output_tokens
+
+    def detect(
+        self,
+        question: str,
+        history: list[ChatMessage] | None,
+        evidence: str,
+    ) -> EvidenceGap | None:
+        history_text = ""
+        if history:
+            history_text = "\nRecent conversation:\n" + "\n".join(
+                f"{message.role}: {message.content}" for message in history
+            )
+        try:
+            response = self._client.chat(
+                model=self._model,
+                messages=[
+                    {
+                        "role": "user",
+                        "content": (
+                            "Review whether the evidence can answer the question. "
+                            "Return exactly one JSON object with "
+                            '{"needs_second_hop": boolean, '
+                            '"follow_up_query": string, "reason": string}. '
+                            "Set needs_second_hop false and follow_up_query to an empty "
+                            "string if no follow-up retrieval is needed.\n"
+                            f"{history_text}\nQuestion: {question}\n"
+                            f"Evidence:\n{evidence}"
+                        ),
+                    }
+                ],
+                options={
+                    "num_predict": min(self._max_output_tokens, 128),
+                },
+            )
+        except (ollama.RequestError, ollama.ResponseError, AttributeError):
+            return None
+        try:
+            payload = json.loads(response.message.content.strip())
+        except (json.JSONDecodeError, AttributeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        if set(payload) != {"needs_second_hop", "follow_up_query", "reason"}:
+            return None
+        if not isinstance(payload["needs_second_hop"], bool):
+            return None
+        if not isinstance(payload["follow_up_query"], str):
+            return None
+        if not isinstance(payload["reason"], str):
+            return None
+        return EvidenceGap(
+            needs_second_hop=payload["needs_second_hop"],
+            follow_up_query=payload["follow_up_query"].strip() or None,
+        )
 
 
 class OllamaQueryEmbedder:
@@ -114,11 +189,13 @@ class RAGPipeline:
         retriever: ChunkRetriever,
         query_embedder: QueryEmbedder,
         answer_generator: AnswerGenerator,
+        evidence_gap_detector: EvidenceGapDetector | None = None,
     ) -> None:
         self._settings = settings
         self._retriever = retriever
         self._query_embedder = query_embedder
         self._answer_generator = answer_generator
+        self._evidence_gap_detector = evidence_gap_detector
 
     def ask(
         self,
@@ -134,6 +211,55 @@ class RAGPipeline:
 
         query_embedding = self._query_embedder.embed_query(question)
         results = self._retriever.search_with_ids(question, query_embedding, top_k)
+        follow_up_query = None
+        if (
+            getattr(self._settings, "multi_hop_enabled", False)
+            and getattr(self._settings, "max_hops", 1) >= 2
+            and self._evidence_gap_detector is not None
+        ):
+            initial_context = "\n\n---\n\n".join(
+                f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
+                for result in results
+            )
+            gap = self._evidence_gap_detector.detect(question, history, initial_context)
+            if gap is not None and gap.needs_second_hop and gap.follow_up_query:
+                candidate = gap.follow_up_query
+                normalized_candidate = re.sub(r"\W+", " ", candidate.lower()).strip()
+                normalized_question = re.sub(r"\W+", " ", question.lower()).strip()
+                if (
+                    len(candidate) <= self._settings.follow_up_max_chars
+                    and normalized_candidate
+                    and normalized_candidate != normalized_question
+                ):
+                    follow_up_embedding = self._query_embedder.embed_query(candidate)
+                    follow_up_results = self._retriever.search_with_ids(
+                        candidate,
+                        follow_up_embedding,
+                        top_k,
+                    )
+                    first_chunk_ids = {result.chunk_id for result in results}
+                    unseen_results = [
+                        result
+                        for result in follow_up_results
+                        if result.chunk_id not in first_chunk_ids
+                    ]
+                    if unseen_results:
+                        merged_by_id = {
+                            result.chunk_id: result for result in [*results, *unseen_results]
+                        }
+                        merged_results = list(merged_by_id.values())
+                        merged_context = "\n\n---\n\n".join(
+                            f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
+                            for result in merged_results
+                        )
+                        prompt_budget_chars = max(
+                            self._settings.prompt_min_chars,
+                            (self._settings.context_length - self._settings.max_output_tokens)
+                            * self._settings.prompt_chars_per_token,
+                        )
+                        if len(merged_context) <= prompt_budget_chars:
+                            results = merged_results
+                            follow_up_query = candidate
         context = "\n\n---\n\n".join(
             f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
             for result in results
@@ -149,10 +275,16 @@ class RAGPipeline:
             text=text,
             sources=list(dict.fromkeys(result.source for result in results)),
             chunk_ids=[result.chunk_id for result in results],
+            follow_up_query=follow_up_query,
         )
 
 
 def create_rag_pipeline(settings: Settings, store: ChunkStore) -> RAGPipeline:
+    evidence_gap_detector = OllamaEvidenceGapDetector(
+        settings.ollama_host,
+        settings.chat_model,
+        settings.max_output_tokens,
+    )
     return RAGPipeline(
         settings=settings,
         retriever=ChunkRetrieverAdapter(store),
@@ -167,6 +299,7 @@ def create_rag_pipeline(settings: Settings, store: ChunkStore) -> RAGPipeline:
             settings.prompt_min_chars,
             settings.prompt_chars_per_token,
         ),
+        evidence_gap_detector=evidence_gap_detector,
     )
 
 
@@ -179,6 +312,7 @@ def ask(
     query_embedder: QueryEmbedder | None = None,
     answer_generator: AnswerGenerator | None = None,
     retriever: ChunkRetriever | None = None,
+    evidence_gap_detector: EvidenceGapDetector | None = None,
 ) -> Answer:
     if not question.strip():
         raise ValueError("Question must not be empty")
@@ -203,6 +337,7 @@ def ask(
         retriever=retriever,
         query_embedder=query_embedder,
         answer_generator=answer_generator,
+        evidence_gap_detector=evidence_gap_detector,
     )
     return pipeline.ask(question, top_k)
 

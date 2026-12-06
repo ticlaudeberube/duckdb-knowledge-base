@@ -114,3 +114,15 @@ The fixed evaluation gates are recorded in the
 Plain text and Markdown files are currently read explicitly as UTF-8.
 Automatic encoding detection remains deferred. DOCX text is extracted through
 the package-defined document XML representation.
+
+## Optional second-hop retrieval
+
+Multi-hop retrieval is disabled by default and can be enabled with
+`RAG_MULTI_HOP_ENABLED=true`. When enabled, the application performs one
+initial hybrid retrieval pass, asks for a strictly formatted evidence-gap
+decision, and may execute at most one follow-up retrieval.
+
+The follow-up stops if it is empty, oversized, duplicated, malformed,
+returns no unseen chunk, or would exceed the prompt context budget. Query
+rewriting remains deferred; the follow-up query is proposed directly from
+the evidence-gap decision.

@@ -20,11 +20,14 @@ The following review and MVP work is implemented:
 - environment-driven chunking, retrieval, prompt, history, and web settings.
 - UTF-8 plain-text and Markdown ingestion;
 - DOCX paragraph and table ingestion.
+- feature-gated evidence-gap second-hop retrieval.
 
 The following items remain planned:
 
 - opt-in query rewriting;
-- optional second-hop retrieval.
+- multi-hop quality and go/no-go evaluation;
+- enabling the feature-gated second-hop foundation in normal use only after
+  it demonstrates an answer-quality benefit.
 
 For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
 For multi-turn chat implementation details, see the
@@ -101,10 +104,12 @@ single-hop conversation flow does not regress groundedness or overflow context.
 
 ## Phase 5: evaluate rewriting and a second retrieval hop
 
-- Add standalone-query rewriting behind a disabled-by-default feature flag.
-- Compare it with conversation-aware retrieval without rewriting.
-- Only implement structured evidence-gap detection and one additional retrieval
-  pass when evaluation demonstrates a benefit.
+- Keep standalone-query rewriting deferred until it is needed for measured
+  follow-up failures.
+- Evaluate the feature-gated evidence-gap detector and one additional retrieval
+  pass against the baseline single-hop and conversation-aware flows.
+- Keep `RAG_MULTI_HOP_ENABLED=false` and `RAG_MAX_HOPS=1` until evaluation
+  demonstrates a benefit.
 - Track latency, unsupported claims, duplicate queries, and context usage.
 
 **Exit:** each enabled capability meets quality and stopping-rule gates; remove

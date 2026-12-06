@@ -50,3 +50,12 @@ class AnswerGenerator(Protocol):
         max_output_tokens: int,
         history: list[object] | None = None,
     ) -> str: ...
+
+
+class EvidenceGapDetector(Protocol):
+    def detect(
+        self,
+        question: str,
+        history: list[object] | None,
+        evidence: str,
+    ) -> dict[str, object] | None: ...

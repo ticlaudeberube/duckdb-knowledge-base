@@ -232,7 +232,8 @@ Check for contradictions among:
 5. Fix configuration and Docker reliability Majors.
 6. Implement chat persistence and the conversation-aware MVP.
 7. Add retrieval evaluation and verify the quality thresholds.
-8. Add rewriting or second-hop behavior only for positive measurements.
+8. Evaluate rewriting and the feature-gated second-hop foundation only for
+   positive measurements.
 9. Add UI/CLI polish and operational hardening.
 10. Publish final architecture, migration, configuration, and test documentation.
 
@@ -268,7 +269,7 @@ Compose 5.0.2:
 
 - `uv sync --locked`: passed
 - `docker compose config --quiet`: passed
-- `uv run pytest`: 48 passed
+- `uv run pytest`: 52 passed
 - `uv run ruff check src tests`: passed
 - `uv run ruff format --check src tests`: passed
 - `uv run ruff check .`: passed
@@ -366,7 +367,7 @@ external Ollama instance was not configured in this review environment.
    `test_ask_reports_ollama_chat_failure`,
    `test_ingest_folder_reconciles_removed_sources`, and
    `test_failed_extraction_retains_existing_source`.
-9. **Milestone or follow-up owner:** Before multi-hop or rewrite implementation.
+9. **Milestone or follow-up owner:** Before enabling multi-hop globally.
 
 ### Documentation consistency
 
@@ -377,7 +378,8 @@ consistent on the current baseline:
 - Docker ingestion path: `/data/ingestion`
 - Direct database default: `rag.duckdb`
 - Direct ingestion default: `data/ingestion`
-- Current chat is single-hop and session state is not persisted
-
-The multi-hop plan correctly identifies the remaining persistence and chat
-architecture work and does not claim that chat persistence already exists.
+- Current chat persists sessions and bounded history in DuckDB.
+- Default retrieval remains single-hop.
+- A feature-gated evidence-gap second-hop foundation is implemented and disabled
+  until measurements justify enabling it.
+- Query rewriting remains deferred.

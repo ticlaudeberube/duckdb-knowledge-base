@@ -25,9 +25,10 @@ streaming, summarization, or concurrent DuckDB writers.
 - Default inference uses a 4096-token context and 512 output tokens.
 - The CLI and web app use the same Python package and DuckDB file.
 
-The first deliverable should prove conversation-aware, single-hop chat. A
-rewrite stage and second hop should follow only when evaluation shows that
-they improve answers enough to justify their latency.
+The first deliverable proves conversation-aware, single-hop chat. A feature-gated
+evidence-gap second-hop foundation is now implemented without query rewriting.
+It remains disabled until evaluation shows that it improves answers enough to
+justify its latency.
 
 ## MVP success criteria
 
@@ -134,7 +135,13 @@ A rewrite must never be sent to the answer model as an instruction.
 
 ### Phase 4: evaluate one optional second hop
 
-Do not implement a second hop until rewriting is stable.
+The feature-gated second-hop foundation is implemented without query rewriting.
+It is disabled by default and can be enabled only for measurement:
+
+- `RAG_MULTI_HOP_ENABLED=false` by default;
+- `RAG_MAX_HOPS=1` by default;
+- `RAG_MAX_HOPS=2` enables one follow-up round;
+- `RAG_FOLLOW_UP_MAX_CHARS=256` bounds follow-up query length.
 
 If evidence-gap evaluation is positive, require structured output:
 
@@ -344,8 +351,9 @@ retrieval rounds, latency, context estimate, and duplicate query count.
 | Duplicate second-hop executions | 0 |
 | Follow-up improvement over baseline | Demonstrated before enabling rewrite |
 
-Do not enable rewriting or second-hop retrieval globally until measurements
-justify the extra calls.
+Keep rewriting disabled and the second-hop feature disabled until
+measurements justify the extra calls. The current feature-gated second-hop
+implementation is a measurement foundation, not an enabled global behavior.
 
 ## Risks and mitigations
 
@@ -364,8 +372,9 @@ justify the extra calls.
 
 - chat session tables and store;
 - conversation-aware RAG API;
-- opt-in rewrite stage;
-- optional bounded second hop;
+- query rewriting remains opt-in and deferred;
+- bounded second-hop foundation is implemented but disabled by default;
+- follow-up retrieval requires evidence-gap evaluation and go/no-go measurement.
 - chunk-level provenance;
 - CLI and Streamlit MVP;
 - tests and evaluation results;

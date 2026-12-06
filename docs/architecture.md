@@ -17,10 +17,10 @@ Both interfaces use the same Python domain modules, DuckDB database, document
 folder, configuration, and Ollama models. They are not separate application
 implementations.
 
-The current RAG retrieval is single-hop: one question produces one embedding,
-one hybrid search pass, and one answer. It does not maintain or send conversation
-history to Ollama and does not perform iterative retrieval for multi-hop
-questions.
+The default RAG retrieval is single-hop: one question produces one embedding,
+one hybrid search pass, and one answer. Conversation-aware chat can send bounded
+persisted history to the answer model. The optional second-hop foundation adds
+at most one evidence-gap follow-up retrieval when explicitly enabled.
 
 ## Architecture at a Glance
 
@@ -341,17 +341,20 @@ that system. The final ranked list contains at most `top_k` passages.
 The Streamlit interface exposes top-K values from 3 through 10. The CLI default
 is 6 passages.
 
-### Multi-hop limitations
+### Retrieval behavior
 
-The current RAG implementation supports single-hop questions. It performs one
-retrieval pass and one chat-model response for each question.
+The default RAG implementation is single-hop. It performs one retrieval pass
+and one chat-model response for each question.
 
-It does not perform iterative or multi-hop retrieval, such as:
+It can optionally perform one evidence-gap follow-up retrieval when:
 
-1. searching for an initial answer;
-2. identifying a missing fact;
-3. issuing a follow-up retrieval query for that fact; and
-4. combining evidence across all retrieval passes.
+- `RAG_MULTI_HOP_ENABLED=true`;
+- `RAG_MAX_HOPS=2`; and
+- the evidence-gap detector returns a valid follow-up query.
+
+The optional round is bounded by the configured follow-up length, prompt
+budget, and unseen-chunk requirement. It deduplicates merged results by chunk
+ID and never performs more than one follow-up retrieval.
 
 `ask()` is stateless: it sends only the current question and passages retrieved
 for that question to Ollama. `ask_chat()` loads bounded persisted history and
@@ -365,13 +368,9 @@ Likewise, a question requiring evidence from multiple unrelated retrieval steps
 may receive an incomplete answer or an answer stating that the context is
 insufficient.
 
-Supporting multi-hop or multi-turn behavior would require additional design:
-
-- conversation-history handling in the RAG prompt;
-- follow-up query rewriting using previous turns;
-- a retrieval loop that performs additional searches when context is incomplete;
-- optional evidence or reasoning aggregation across retrieval passes; and
-- evaluation for when an answer is sufficiently supported before generation.
+It does not yet implement query rewriting. The follow-up query comes directly
+from structured evidence-gap detection. Query rewriting and broader retrieval
+loops remain deferred until they demonstrate measured benefit.
 
 See [the multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) for the
 recommended phased design, DuckDB and Ollama feasibility, rollout sequence,
@@ -400,7 +399,8 @@ long-lived Streamlit session state.
 
 The application persists chat sessions and bounded recent history in DuckDB.
 Streamlit active-session state identifies the current session after reruns.
-Ollama retrieval remains single-hop; rewrite and second-hop behavior are deferred.
+Ollama retrieval is single-hop by default. The evidence-gap second-hop foundation
+is feature-gated and disabled unless both multi-hop settings are enabled.
 
 ## Configuration
 
@@ -430,6 +430,9 @@ and an optional `.env` file.
 | `RAG_PROMPT_CHARS_PER_TOKEN` | `4` | `4` | Prompt character estimate per token |
 | `RAG_WEB_HOST` | `127.0.0.1` | unused | Streamlit host binding |
 | `RAG_WEB_PORT` | `8501` | unused | Streamlit host/container port |
+| `RAG_MULTI_HOP_ENABLED` | `false` | `false` | Enable one evidence-gap follow-up retrieval |
+| `RAG_MAX_HOPS` | `1` | `1` | Maximum retrieval rounds (`1` or `2`) |
+| `RAG_FOLLOW_UP_MAX_CHARS` | `256` | `256` | Maximum follow-up query length |
 
 Positive integers are validated for context length, output length, embedding
 dimensions, history turns, top-k, chunk boundaries, embedding batch size,
@@ -537,8 +540,8 @@ Key constraints of the current architecture:
 - HNSW and FTS indexes consume memory and disk beyond the raw chunk text.
 - Long document ingestion may block Streamlit while it runs in the request
   thread.
-- Retrieval is single-hop; persisted conversation context is sent to the answer
-  model but iterative or multi-hop retrieval is not implemented.
+- Retrieval is single-hop by default. One feature-gated follow-up retrieval is
+  available; query rewriting and arbitrary retrieval loops are not implemented.
 - Concurrent web users would share one database and one documents folder.
 - Direct filesystem paths in Docker are container paths, not host URLs.
 

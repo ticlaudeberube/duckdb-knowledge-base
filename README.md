@@ -122,6 +122,9 @@ sufficient RAM. The default is `4GB`.
 | `RAG_PROMPT_CHARS_PER_TOKEN` | `4` | Approximate prompt character budget per token |
 | `RAG_WEB_HOST` | `127.0.0.1` | Host address that exposes Streamlit |
 | `RAG_WEB_PORT` | `8501` | Streamlit host and container port |
+| `RAG_MULTI_HOP_ENABLED` | `false` | Enable at most one evidence-gap follow-up retrieval |
+| `RAG_MAX_HOPS` | `1` | Maximum retrieval rounds; allowed values are `1` or `2` |
+| `RAG_FOLLOW_UP_MAX_CHARS` | `256` | Maximum follow-up query length |
 
 Changing the embedding model or dimensions for an existing database requires
 rebuilding the database with a matching schema and embeddings.

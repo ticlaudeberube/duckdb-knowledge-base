@@ -42,6 +42,13 @@ def _int_list_from_env(name: str, default: str) -> tuple[int, ...]:
     return tuple(dict.fromkeys(values))
 
 
+def _bool_from_env(name: str, default: str) -> bool:
+    value = os.getenv(name, default).strip().lower()
+    if value not in {"true", "false", "1", "0", "yes", "no"}:
+        raise ValueError(f"{name} must be true or false")
+    return value in {"true", "1", "yes"}
+
+
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
@@ -62,6 +69,9 @@ class Settings:
     retrieval_candidate_multiplier: int
     prompt_min_chars: int
     prompt_chars_per_token: int
+    multi_hop_enabled: bool
+    max_hops: int
+    follow_up_max_chars: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -83,6 +93,11 @@ class Settings:
         )
         prompt_min_chars = _positive_int_from_env("RAG_PROMPT_MIN_CHARS", "512")
         prompt_chars_per_token = _positive_int_from_env("RAG_PROMPT_CHARS_PER_TOKEN", "4")
+        multi_hop_enabled = _bool_from_env("RAG_MULTI_HOP_ENABLED", "false")
+        max_hops = _positive_int_from_env("RAG_MAX_HOPS", "1")
+        if max_hops > 2:
+            raise ValueError("RAG_MAX_HOPS must be 1 or 2")
+        follow_up_max_chars = _positive_int_from_env("RAG_FOLLOW_UP_MAX_CHARS", "256")
 
         memory_limit = os.getenv("DUCKDB_MEMORY_LIMIT", "4GB")
         if not MEMORY_LIMIT_PATTERN.fullmatch(memory_limit):
@@ -110,4 +125,7 @@ class Settings:
             retrieval_candidate_multiplier=retrieval_candidate_multiplier,
             prompt_min_chars=prompt_min_chars,
             prompt_chars_per_token=prompt_chars_per_token,
+            multi_hop_enabled=multi_hop_enabled,
+            max_hops=max_hops,
+            follow_up_max_chars=follow_up_max_chars,
         )

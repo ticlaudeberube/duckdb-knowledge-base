@@ -1,6 +1,15 @@
 from pathlib import Path
 
+import pytest
+
 from duckdb_knowledge_base.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def isolate_multi_hop_environment(monkeypatch):
+    monkeypatch.setenv("RAG_MULTI_HOP_ENABLED", "false")
+    monkeypatch.setenv("RAG_MAX_HOPS", "1")
+    monkeypatch.setenv("RAG_FOLLOW_UP_MAX_CHARS", "256")
 
 
 def test_default_ingestion_folder(monkeypatch, tmp_path: Path) -> None:
@@ -41,3 +50,29 @@ def test_retrieval_and_chunking_overrides(monkeypatch, tmp_path: Path) -> None:
     assert settings.chunk_overlap == 100
     assert settings.embedding_batch_size == 32
     assert settings.retrieval_candidate_multiplier == 3
+
+
+def test_multi_hop_settings_are_disabled_by_default(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("RAG_MULTI_HOP_ENABLED", raising=False)
+    monkeypatch.delenv("RAG_MAX_HOPS", raising=False)
+    monkeypatch.delenv("RAG_FOLLOW_UP_MAX_CHARS", raising=False)
+
+    settings = Settings.from_env()
+
+    assert settings.multi_hop_enabled is False
+    assert settings.max_hops == 1
+    assert settings.follow_up_max_chars == 256
+
+
+def test_multi_hop_settings_accept_valid_overrides(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_MULTI_HOP_ENABLED", "true")
+    monkeypatch.setenv("RAG_MAX_HOPS", "2")
+    monkeypatch.setenv("RAG_FOLLOW_UP_MAX_CHARS", "128")
+
+    settings = Settings.from_env()
+
+    assert settings.multi_hop_enabled is True
+    assert settings.max_hops == 2
+    assert settings.follow_up_max_chars == 128
