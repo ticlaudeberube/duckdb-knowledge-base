@@ -40,9 +40,19 @@ class ChatPipeline(Protocol):
 
 
 class ConversationStore:
-    def __init__(self, database_path: Path) -> None:
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._connection = duckdb.connect(str(database_path))
+    def __init__(
+        self,
+        database_path: Path,
+        *,
+        connection: duckdb.DuckDBPyConnection | None = None,
+    ) -> None:
+        if connection is None:
+            database_path.parent.mkdir(parents=True, exist_ok=True)
+            self._connection = duckdb.connect(str(database_path))
+            self._owns_connection = True
+        else:
+            self._connection = connection
+            self._owns_connection = False
         self._connection.execute(
             """
             CREATE TABLE IF NOT EXISTS chat_sessions (
@@ -69,7 +79,8 @@ class ConversationStore:
         )
 
     def close(self) -> None:
-        self._connection.close()
+        if self._owns_connection:
+            self._connection.close()
 
     def __enter__(self) -> Self:
         return self

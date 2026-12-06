@@ -36,7 +36,7 @@ chat, conversation, contextualization, and second-hop work were added.
 
 1. **Finding ID:** F-005
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** DuckDB connection lifecycle and persistence
 5. **Reproducible behavior or evidence:** `ChunkStore` and `ConversationStore`
    each open their own connection to the same database file. CLI chat holds both
@@ -50,6 +50,9 @@ chat, conversation, contextualization, and second-hop work were added.
 8. **Verification test:** Add temporary-database tests for process-style and
    helper-style reopen behavior, simultaneous read/write lock outcomes, and clean
    close after ingest/chat failures.
+   Verified: CLI and Streamlit entry points now share a scoped `open_database`
+   connection; `ChunkStore` and `ConversationStore` are non-owning when a shared
+   connection is supplied, and a focused temporary-database test passes.
 9. **Milestone or follow-up owner:** Phase 1 connection and operational hardening.
 
 #### F-006

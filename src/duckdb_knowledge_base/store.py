@@ -26,14 +26,21 @@ class ChunkStore:
         memory_limit: str,
         retrieval_candidate_multiplier: int | None = None,
         embedding_model: str | None = None,
+        *,
+        connection: duckdb.DuckDBPyConnection | None = None,
     ) -> None:
-        database_path.parent.mkdir(parents=True, exist_ok=True)
-        if database_path.exists() and database_path.is_dir():
-            raise ValueError(
-                f"Database path is a directory, not a DuckDB file: {database_path}. "
-                "Remove the directory and create an empty file or named volume."
-            )
-        self._connection = duckdb.connect(str(database_path))
+        if connection is None:
+            database_path.parent.mkdir(parents=True, exist_ok=True)
+            if database_path.exists() and database_path.is_dir():
+                raise ValueError(
+                    f"Database path is a directory, not a DuckDB file: {database_path}. "
+                    "Remove the directory and create an empty file or named volume."
+                )
+            self._connection = duckdb.connect(str(database_path))
+            self._owns_connection = True
+        else:
+            self._connection = connection
+            self._owns_connection = False
         self._embedding_dimensions = embedding_dimensions
         self._retrieval_candidate_multiplier = retrieval_candidate_multiplier or 1
         if self._retrieval_candidate_multiplier < 1:
@@ -119,7 +126,8 @@ class ChunkStore:
         self._connection.execute("DROP INDEX IF EXISTS chunks_hnsw_idx")
 
     def close(self) -> None:
-        self._connection.close()
+        if self._owns_connection:
+            self._connection.close()
 
     def __enter__(self) -> Self:
         return self

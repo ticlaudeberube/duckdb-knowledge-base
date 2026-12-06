@@ -60,6 +60,10 @@ as an in-process Python library. The DuckDB file is stored persistently outside
 the application container at `/data/rag.duckdb` in Docker and is bind-mounted
 from the host file `./data/rag.duckdb`.
 
+Each CLI or Streamlit operation owns one scoped DuckDB connection and passes it
+to chunk and conversation stores. Stores do not close a caller-owned connection,
+and CLI/web workflows remain sequential single-writer operations.
+
 Ollama is likewise an external host process or host service; it is not declared
 as a service in `compose.yaml`. On macOS and Windows Docker deployments, the
 application reaches it through `OLLAMA_HOST_DOCKER`:

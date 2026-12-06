@@ -9,6 +9,7 @@ from pathlib import Path
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
+from duckdb_knowledge_base.database import open_database
 from duckdb_knowledge_base.evaluation import (
     calculate_metrics,
     compare_evaluations,
@@ -115,13 +116,17 @@ def main(argv: Sequence[str] | None = None) -> None:
                 * settings.prompt_chars_per_token,
             )
 
-        with ChunkStore(
-            settings.database_path,
-            settings.embedding_dimensions,
-            settings.memory_limit,
-            settings.retrieval_candidate_multiplier,
-            settings.embedding_model,
-        ) as store:
+        with (
+            open_database(settings) as connection,
+            ChunkStore(
+                settings.database_path,
+                settings.embedding_dimensions,
+                settings.memory_limit,
+                settings.retrieval_candidate_multiplier,
+                settings.embedding_model,
+                connection=connection,
+            ) as store,
+        ):
             if args.command == "evaluate-multi-hop":
                 single_settings = replace(
                     settings,
@@ -170,7 +175,10 @@ def main(argv: Sequence[str] | None = None) -> None:
                     lambda case: baseline_pipeline.ask(case.question, history=case.history),
                     context_limit_chars=context_limit,
                 )
-                contextualized_pipeline = create_rag_pipeline(contextualized_settings, store)
+                contextualized_pipeline = create_rag_pipeline(
+                    contextualized_settings,
+                    store,
+                )
                 contextualized_runs = run_evaluation(
                     cases,
                     lambda case: contextualized_pipeline.ask(
@@ -225,41 +233,48 @@ def main(argv: Sequence[str] | None = None) -> None:
         print(json.dumps(comparison, indent=2))
         return
 
-    with ChunkStore(
-        settings.database_path,
-        settings.embedding_dimensions,
-        settings.memory_limit,
-        settings.retrieval_candidate_multiplier,
-        settings.embedding_model,
-    ) as store:
-        with ConversationStore(settings.database_path) as conversations:
-            if args.command == "chat":
-                if args.new:
-                    session = conversations.create_session()
-                else:
-                    session = conversations.get_or_create_session(args.session_id)
-                print(f"Chat session: {session.id}")
-                try:
-                    while True:
-                        question = input("You: ").strip()
-                        if not question:
-                            continue
-                        answer = ask_chat(
-                            session.id,
-                            question,
-                            settings,
-                            conversations,
-                            store,
-                            args.top_k or settings.top_k,
-                        )
-                        print(f"Assistant: {answer.text}")
-                        if answer.sources:
-                            print("Sources:")
-                            for source in answer.sources:
-                                print(f"- {source}")
-                except (EOFError, KeyboardInterrupt):
-                    print("\nChat ended.")
-                return
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+        ConversationStore(
+            settings.database_path,
+            connection=connection,
+        ) as conversations,
+    ):
+        if args.command == "chat":
+            if args.new:
+                session = conversations.create_session()
+            else:
+                session = conversations.get_or_create_session(args.session_id)
+            print(f"Chat session: {session.id}")
+            try:
+                while True:
+                    question = input("You: ").strip()
+                    if not question:
+                        continue
+                    answer = ask_chat(
+                        session.id,
+                        question,
+                        settings,
+                        conversations,
+                        store,
+                        args.top_k or settings.top_k,
+                    )
+                    print(f"Assistant: {answer.text}")
+                    if answer.sources:
+                        print("Sources:")
+                        for source in answer.sources:
+                            print(f"- {source}")
+            except (EOFError, KeyboardInterrupt):
+                print("\nChat ended.")
+            return
 
         if args.command == "ingest":
             folder = args.folder or settings.documents_path

@@ -139,3 +139,36 @@ def test_ask_chat_persists_turn_and_passes_recent_history(tmp_path: Path) -> Non
         "user",
         "assistant",
     ]
+
+
+def test_stores_can_share_database_owner_connection(tmp_path: Path) -> None:
+    from duckdb_knowledge_base.database import open_database
+    from duckdb_knowledge_base.store import ChunkStore
+
+    settings = SimpleNamespace(
+        database_path=tmp_path / "shared.duckdb",
+        memory_limit="1GB",
+        embedding_dimensions=3,
+        embedding_model="test",
+        retrieval_candidate_multiplier=4,
+    )
+
+    with open_database(settings) as connection:
+        with (
+            ChunkStore(
+                settings.database_path,
+                settings.embedding_dimensions,
+                settings.memory_limit,
+                settings.retrieval_candidate_multiplier,
+                settings.embedding_model,
+                connection=connection,
+            ),
+            ConversationStore(
+                settings.database_path,
+                connection=connection,
+            ) as conversations,
+        ):
+            session = conversations.create_session()
+            assert conversations.get_session(session.id) is not None
+
+        assert connection.execute("SELECT COUNT(*) FROM chat_sessions").fetchone()[0] == 1

@@ -5,6 +5,7 @@ import streamlit as st
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
+from duckdb_knowledge_base.database import open_database
 from duckdb_knowledge_base.ingestion import SUPPORTED_EXTENSIONS, ingest_folder
 from duckdb_knowledge_base.rag import Answer, ask_chat
 from duckdb_knowledge_base.store import ChunkStore
@@ -34,29 +35,43 @@ def save_uploads(folder: Path, uploads: list[tuple[str, bytes]]) -> list[Path]:
 
 
 def _read_stats(settings: Settings) -> tuple[int, int]:
-    with ChunkStore(
-        settings.database_path,
-        settings.embedding_dimensions,
-        settings.memory_limit,
-        settings.retrieval_candidate_multiplier,
-        settings.embedding_model,
-    ) as store:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
         return store.stats()
 
 
 def _index_folder(settings: Settings) -> int:
-    with ChunkStore(
-        settings.database_path,
-        settings.embedding_dimensions,
-        settings.memory_limit,
-        settings.retrieval_candidate_multiplier,
-        settings.embedding_model,
-    ) as store:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
         return ingest_folder(settings.documents_path, settings, store)
 
 
 def _ensure_active_session(settings: Settings) -> str:
-    with ConversationStore(settings.database_path) as conversations:
+    with (
+        open_database(settings) as connection,
+        ConversationStore(
+            settings.database_path,
+            connection=connection,
+        ) as conversations,
+    ):
         session_id = st.session_state.get("active_session_id")
         session = conversations.get_or_create_session(session_id)
     st.session_state["active_session_id"] = session.id
@@ -64,7 +79,13 @@ def _ensure_active_session(settings: Settings) -> str:
 
 
 def _load_messages(settings: Settings, session_id: str):
-    with ConversationStore(settings.database_path) as conversations:
+    with (
+        open_database(settings) as connection,
+        ConversationStore(
+            settings.database_path,
+            connection=connection,
+        ) as conversations,
+    ):
         messages = conversations.load_recent_messages(
             session_id,
             settings.history_turns,
@@ -86,14 +107,19 @@ def _answer_question(
     session_id: str,
 ) -> Answer:
     with (
+        open_database(settings) as connection,
         ChunkStore(
             settings.database_path,
             settings.embedding_dimensions,
             settings.memory_limit,
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
+            connection=connection,
         ) as store,
-        ConversationStore(settings.database_path) as conversations,
+        ConversationStore(
+            settings.database_path,
+            connection=connection,
+        ) as conversations,
     ):
         return ask_chat(
             session_id,
