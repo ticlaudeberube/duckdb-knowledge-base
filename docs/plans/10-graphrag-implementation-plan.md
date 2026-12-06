@@ -242,7 +242,7 @@ RAG_GRAPH_SIMILARITY_THRESHOLD=0.92
 
 > The `graph-stats` and `graph-neighbors` subcommands do not exist yet. Register
 > them in `build_parser()` in `src/duckdb_knowledge_base/cli.py`. The MCP tool
-> belongs to the server built in plan 05, not to the current
+> belongs to the server built in plan 09, not to the current
 > `mcp-server-motherduck` configuration.
 
 ### C. Verification & Benchmarking Sequence

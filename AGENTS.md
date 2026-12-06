@@ -15,3 +15,8 @@ Skills live in `.agents/<skill-name>/SKILL.md`:
 - `docker-and-ollama-ops`: Follow for Docker/Compose and Ollama host resolution.
 - `pytest-testing-standards`: Follow for offline `pytest` suites, `tmp_path` DuckDB tests, and deterministic fakes.
 - Check `docs/` before introducing new dependencies or changing ingestion/retrieval pipelines.
+
+## Plans
+- Plans live in `docs/plans/` and are named `NN-<name>-plan.md` (for example `03-profiling-and-benchmarking-plan.md`).
+- The number is the file's position in the documentation hierarchy, not the delivery order. Completed work keeps the lowest numbers; pending work follows in roadmap-phase order.
+- When adding a plan, give it the next free number, link it from `docs/index.md` and `docs/roadmap.md`, and update any `plan NN` prose references.

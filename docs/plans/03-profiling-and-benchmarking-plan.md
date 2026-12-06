@@ -81,9 +81,9 @@ The retrieval stages map onto the existing `RAGPipeline.ask()` boundaries in
 | :--- | :--- |
 | `query_embed_ms` | `self._query_embedder.embed_query(...)` |
 | `vector_fts_ms` | `self._retriever.search_with_ids(...)` |
-| `rerank_ms` | the future rerank stage (plan 03) |
-| `cache_lookup_ms` | the future semantic cache lookup (plan 02) |
-| `graph_traverse_ms` | the future graph traversal (plan 06) |
+| `rerank_ms` | the future rerank stage (plan 07) |
+| `cache_lookup_ms` | the future semantic cache lookup (plan 06) |
+| `graph_traverse_ms` | the future graph traversal (plan 10) |
 | `llm_generate_ms` | `self._answer_generator.generate_answer(...)` |
 
 `rag.py` currently assembles the context inline in `ask()`. Extract that
@@ -125,8 +125,8 @@ Attach `telemetry.to_dict()` to each evaluated test case and aggregate summary p
 * **Top-Level Summary:** Compute `p50_total_ms`, `p95_total_ms`, `p50_retrieval_only_ms` (excluding `llm_generate_ms`), `peak_duckdb_mb`, and `db_file_mb`.
 * **Config Snapshot:** Embed active feature flags inside the report metadata so
   every JSON artifact is self-describing. Only `RAG_MULTI_HOP_ENABLED` and
-  `RAG_REWRITE_ENABLED` exist today; `RAG_GRAPH_ENABLED` (plan 06),
-  `RAG_RERANK_ENABLED` (plan 03), and `RAG_CACHE_ENABLED` (plan 02) are
+  `RAG_REWRITE_ENABLED` exist today; `RAG_GRAPH_ENABLED` (plan 10),
+  `RAG_RERANK_ENABLED` (plan 07), and `RAG_CACHE_ENABLED` (plan 06) are
   introduced by later plans and must be added to `Settings` and `.env.example`
   before they can be reported. Always include `OLLAMA_CHAT_MODEL`,
   `OLLAMA_EMBED_MODEL`, `EMBEDDING_DIMENSIONS`, and `RAG_TOP_K`.
@@ -256,7 +256,7 @@ RAG_MULTI_HOP_ENABLED=false RAG_REWRITE_ENABLED=false \
 ### Step 2: Run Single-Feature Ablations
 Enable **one feature flag at a time** so latency and memory shifts are attributable to a single change:
 ```bash
-# Example: Evaluate ONNX Cross-Encoder Reranker (requires plan 03 first)
+# Example: Evaluate ONNX Cross-Encoder Reranker (requires plan 07 first)
 RAG_RERANK_ENABLED=true \
   uv run duckdb-knowledge-base evaluate-multi-hop \
   --corpus docs/evaluations/multi-hop-corpus.json > benchmarks/rerank.json

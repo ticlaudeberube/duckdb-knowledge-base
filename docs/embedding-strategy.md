@@ -111,7 +111,7 @@ be followed by:
 - an Ollama and Docker smoke test.
 
 The fixed evaluation gates are recorded in the
-[whole-project review plan](./plans/whole-project-review-plan.md).
+[whole-project review plan](./plans/01-whole-project-review-plan.md).
 
 ## Text encoding
 

@@ -54,27 +54,36 @@ The following measurement work also remains:
 - evaluate any GraphRAG implementation against the existing hybrid and iterative
   multi-hop baselines before enabling it.
 
-The numbered implementation plans define the proposed sequence:
+Plans are numbered `NN-<name>-plan.md`. The number is the file's position in
+the documentation hierarchy, not the delivery order.
 
-1. [Incremental SHA-256 ingestion and deletion sync](./plans/01-incremental-sha256-ingestion-plan.md)
-2. [Semantic query cache](./plans/02-semantic-query-cache-plan.md)
-3. [Local ONNX cross-encoder reranking](./plans/03-onnx-cross-encoder-reranking-plan.md)
-4. [Parent-child contextual chunking](./plans/04-parent-child-contextual-chunking-plan.md)
-5. [MCP server and Streamlit citation UX](./plans/05-mcp-server-and-streamlit-ux-plan.md)
-6. [GraphRAG implementation](./plans/06-graphrag-implementation-plan.md)
-7. [Profiling and A/B benchmarking](./plans/07-profiling-and-benchmarking-plan.md)
+**Completed work** (kept as the historical record):
 
-Plan 07 is delivered first even though it is numbered last: it supplies the
-telemetry, baseline artifacts, and comparison tooling that every other plan is
-measured against.
+- [Plan 01: Whole-project review](./plans/01-whole-project-review-plan.md)
+- [Plan 02: Multi-turn chat and multi-hop RAG](./plans/02-multi-hop-chat-plan.md)
 
-For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
-For multi-turn chat implementation details, see the
-[multi-hop chat plan](./plans/multi-hop-chat-plan.md).
-For efficiency sequencing and implementation checks, see the
-[efficiency plan](./plans/efficiency-plan.md).
+**Pending work** (ordered by the roadmap phase each one first contributes to):
+
+- [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
+- [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md)
+- [Plan 05: Incremental SHA-256 ingestion and deletion sync](./plans/05-incremental-sha256-ingestion-plan.md)
+- [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md)
+- [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
+- [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
+- [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
+- [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
+
+Plan 03 is delivered first among the pending plans even though it is numbered
+ahead of the rest of them: it supplies the telemetry, baseline artifacts, and
+comparison tooling that every other plan is measured against.
+
+For detailed review scope, see [plan 01](./plans/01-whole-project-review-plan.md).
+For multi-turn chat implementation details, see
+[plan 02](./plans/02-multi-hop-chat-plan.md).
+For efficiency sequencing and implementation checks, see
+[plan 04](./plans/04-efficiency-plan.md).
 For the A/B comparison workflow and per-upgrade latency and memory guardrails,
-see the [profiling and benchmarking plan](./plans/07-profiling-and-benchmarking-plan.md).
+see [plan 03](./plans/03-profiling-and-benchmarking-plan.md).
 
 ## Phase 0: establish the baseline
 
@@ -100,7 +109,7 @@ baseline checks are repeatable.
   prints a Markdown delta table for score, latency, and memory metrics.
 - Record a clean baseline report with all optional features disabled and a
   pinned chat model, temperature, and top-k setting.
-- Follow [plan 07](./plans/07-profiling-and-benchmarking-plan.md); this phase
+- Follow [plan 03](./plans/03-profiling-and-benchmarking-plan.md); this phase
   must land before the feature upgrades that it measures.
 
 The guardrails below are the acceptance budget for each later upgrade. Compare
@@ -142,7 +151,7 @@ baseline exists for the fixed corpus.
 - Remove stale chunks and metadata for deleted or modified sources.
 - Rebuild HNSW and FTS only when changed files require it.
 - Detect file changes that occur during extraction or replacement.
-- Follow [plan 01](./plans/01-incremental-sha256-ingestion-plan.md), keeping
+- Follow [plan 05](./plans/05-incremental-sha256-ingestion-plan.md), keeping
   chunk and source replacement atomic.
 - Measure the re-ingest path against the Phase 1 baseline and confirm the
   unchanged-file latency and footprint budget.
@@ -174,7 +183,7 @@ behavior is covered with offline fakes.
   tokens within `OLLAMA_NUM_CTX`.
 - Preserve page/section metadata only when extraction provides reliable values.
 - Complete the RRF and prompt-budget prerequisites in the
-  [efficiency plan](./plans/efficiency-plan.md) before adding ranking stages.
+  [efficiency plan](./plans/04-efficiency-plan.md) before adding ranking stages.
 
 **Exit:** retrieval changes improve or preserve answer grounding and source
 relevance; added complexity has measured value.
@@ -188,7 +197,7 @@ relevance; added complexity has measured value.
   incremental ingestion.
 - Keep cache behavior observable and bypassable, and compare quality and
   latency with caching off and on.
-- Follow [plan 02](./plans/02-semantic-query-cache-plan.md).
+- Follow [plan 06](./plans/06-semantic-query-cache-plan.md).
 - Confirm the cache-hit latency budget and that no stale or semantically
   mismatched answer is served.
 
@@ -203,7 +212,7 @@ latency improvements justify enabling the feature.
   precision or grounding at acceptable latency and resource cost.
 - Test deterministically with a fake reranker; benchmark actual model loading
   and scoring separately.
-- Follow [plan 03](./plans/03-onnx-cross-encoder-reranking-plan.md).
+- Follow [plan 07](./plans/07-onnx-cross-encoder-reranking-plan.md).
 - Confirm the rerank-stage latency and resident-memory budget, and keep the
   feature disabled when the quality delta is not positive.
 
@@ -219,7 +228,7 @@ measured latency and resource budget.
 - Treat the storage/index change as a migration: record the active strategy,
   require a safe rebuild when it changes, and preserve source/chunk provenance.
 - Compare both strategies on retrieval quality, answer grounding, and latency.
-- Follow [plan 04](./plans/04-parent-child-contextual-chunking-plan.md).
+- Follow [plan 08](./plans/08-parent-child-contextual-chunking-plan.md).
 - Confirm the database-size and query-embedding budgets, and keep the flat
   strategy when the parent-child strategy does not improve the corpus.
 
@@ -256,7 +265,7 @@ index and Ollama state without modifying the database.
   Streamlit.
 - Keep writes constrained to the configured notes location and preserve
   source-level ingestion semantics.
-- Follow [plan 05](./plans/05-mcp-server-and-streamlit-ux-plan.md).
+- Follow [plan 09](./plans/09-mcp-server-and-streamlit-ux-plan.md).
 
 **Exit:** MCP tools return validated, provenance-rich results, and the UI
 exposes reliable citations without duplicating retrieval logic.
@@ -301,7 +310,7 @@ default and do not make standard ingestion or retrieval depend on it.
 - Compare hybrid-only, iterative multi-hop, and GraphRAG configurations using
   the fixed corpus, including evidence quality, latency, extraction failures,
   and resource use.
-- Follow [plan 06](./plans/06-graphrag-implementation-plan.md); it depends on
+- Follow [plan 10](./plans/10-graphrag-implementation-plan.md); it depends on
   stable source lifecycle handling and the evaluated RRF retrieval path.
 - Confirm the graph-traversal latency budget and total memory use, and compare
   all three configurations with `benchmark-diff` against the Phase 1 baseline.

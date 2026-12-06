@@ -51,7 +51,7 @@ Derive the version from index state that actually changes on ingest. The
 current schema stores `embedding_dimensions` and `embedding_model` in
 `rag_metadata`, but the `chunks` table has no timestamp column, so
 `MAX(ingested_at)` over `chunks` is not expressible today. Use the
-`indexed_documents` table from plan 01:
+`indexed_documents` table from plan 05:
 
 ```python
 def get_corpus_version(con) -> str:
@@ -63,7 +63,7 @@ def get_corpus_version(con) -> str:
     return row[0]
 ```
 
-> **Dependency:** this requires plan 01 (`indexed_documents`) to land first, or
+> **Dependency:** this requires plan 05 (`indexed_documents`) to land first, or
 > an explicit `corpus_version` value stored in the existing `rag_metadata`
 > table and updated on every successful ingest.
 

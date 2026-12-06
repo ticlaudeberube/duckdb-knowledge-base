@@ -45,12 +45,12 @@ Use the official MCP Python SDK, `mcp` (add `mcp>=1.0` to `pyproject.toml`).
 Expose five focused, read/write tools backed by the existing pipeline:
 1. **`search_knowledge_base(query: str, top_k: int = 6, source_filter: str | None = None)`**
    * Runs your hybrid HNSW + BM25 (+ optional reranker/graph) pipeline and returns structured JSON passages with `chunk_id`, `source_path`, `score`, and `text`.
-   * Note: `page_number` and `section_title` are **not** currently available. The `chunks` table stores only `id`, `source`, `content`, and `embedding`, and `ChunkSearchResult` exposes only `chunk_id`, `source`, `content`, and `score`. Adding page or section metadata requires a schema change (see plan 04) before these tools can return it.
+   * Note: `page_number` and `section_title` are **not** currently available. The `chunks` table stores only `id`, `source`, `content`, and `embedding`, and `ChunkSearchResult` exposes only `chunk_id`, `source`, `content`, and `score`. Adding page or section metadata requires a schema change (see plan 08) before these tools can return it.
 2. **`ask_knowledge_base(question: str, top_k: int = 6)`**
    * Executes full RAG synthesis via Ollama and returns the grounded answer alongside structured citations.
 3. **`list_documents()`**
    * Queries indexed files, chunk counts, ingestion timestamps, and total DB stats so agents know what knowledge is available before searching.
-   * Note: `ChunkStore.stats()` already returns `(chunk_count, source_count)`. Per-file timestamps require the `indexed_documents` table from plan 01.
+   * Note: `ChunkStore.stats()` already returns `(chunk_count, source_count)`. Per-file timestamps require the `indexed_documents` table from plan 05.
 4. **`get_document_chunks(source_path: str, start_index: int = 0, limit: int = 10)`**
    * Allows an MCP client to read sequential chunks of a specific file when a search hit needs broader reading.
    * Note: the `chunks` table has no per-chunk ordinal column, so "sequential chunks" must be ordered by `id`.
@@ -97,8 +97,8 @@ Store retrieved source metadata (`chunk_id`, `source_path`, `snippet`) in the Du
 >   a fallback for existing rows).
 >
 > `page_number`, `section_title`, `vector_score`, and `bm25_score` are **not**
-> available today and depend on the schema work in plan 04 and the RRF work in
-> plan 05 (efficiency plan). `ChunkSearchResult` currently exposes a single
+> available today and depend on the schema work in plan 08 and the RRF work in
+> the efficiency plan. `ChunkSearchResult` currently exposes a single
 > combined `score`.
 
 ### Feature B: Expandable Source Cards Under Each Answer
@@ -118,7 +118,7 @@ Add a compact `"Knowledge Base Status"` card in the Streamlit sidebar displaying
 
 > The sidebar already shows document and passage counts via `_read_stats()`,
 > which calls `ChunkStore.stats()`. The pipeline toggles for `Reranker` and
-> `Knowledge Graph` depend on settings that do not exist yet (plans 03 and 06).
+> `Knowledge Graph` depend on settings that do not exist yet (plans 07 and 06).
 
 ---
 
