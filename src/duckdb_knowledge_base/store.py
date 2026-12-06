@@ -202,3 +202,36 @@ class ChunkStore:
             )
             for chunk_id, source, content, score in rows
         ]
+
+
+class ChunkRetrieverAdapter:
+    def __init__(self, store: ChunkStore) -> None:
+        self._store = store
+
+    def search_with_ids(
+        self, query: str, query_embedding: list[float], top_k: int
+    ) -> list[ChunkSearchResult]:
+        return self._store.search_with_ids(query, query_embedding, top_k)
+
+
+class ChunkWriterAdapter:
+    def __init__(self, store: ChunkStore) -> None:
+        self._store = store
+
+    def replace_source(self, source: str):
+        return self._store.replace_source(source)
+
+    def insert_chunks(self, rows: list[ChunkRow]) -> None:
+        self._store.insert_chunks(rows)
+
+    def reconcile_sources(self, retained_sources: set[str]) -> int:
+        return self._store.reconcile_sources(retained_sources)
+
+    def drop_vector_index(self) -> None:
+        self._store.drop_vector_index()
+
+    def refresh_fts_index(self) -> None:
+        self._store.refresh_fts_index()
+
+    def create_vector_index(self) -> None:
+        self._store.create_vector_index()

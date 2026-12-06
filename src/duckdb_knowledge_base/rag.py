@@ -5,7 +5,7 @@ import ollama
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.embeddings import format_embedding_input
 from duckdb_knowledge_base.protocols import AnswerGenerator, ChunkRetriever, QueryEmbedder
-from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.store import ChunkRetrieverAdapter, ChunkStore
 
 
 @dataclass(frozen=True)
@@ -116,6 +116,22 @@ class RAGPipeline:
             sources=list(dict.fromkeys(result.source for result in results)),
             chunk_ids=[result.chunk_id for result in results],
         )
+
+
+def create_rag_pipeline(settings: Settings, store: ChunkStore) -> RAGPipeline:
+    return RAGPipeline(
+        settings=settings,
+        retriever=ChunkRetrieverAdapter(store),
+        query_embedder=OllamaQueryEmbedder(
+            settings.ollama_host,
+            settings.embedding_model,
+            settings.embedding_dimensions,
+        ),
+        answer_generator=OllamaAnswerGenerator(
+            settings.ollama_host,
+            settings.chat_model,
+        ),
+    )
 
 
 def ask(

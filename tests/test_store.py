@@ -1,6 +1,10 @@
 from pathlib import Path
 
-from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.store import (
+    ChunkRetrieverAdapter,
+    ChunkStore,
+    ChunkWriterAdapter,
+)
 
 
 def test_hybrid_search_returns_vector_and_keyword_matches(tmp_path: Path) -> None:
@@ -96,3 +100,22 @@ def test_search_with_ids_exposes_chunk_provenance(tmp_path: Path) -> None:
     assert len(results) == 1
     assert results[0].chunk_id > 0
     assert results[0].source == "source.pdf"
+
+
+def test_chunk_store_adapters_expose_narrow_interfaces(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        writer = ChunkWriterAdapter(store)
+        with writer.replace_source("adapter.pdf"):
+            writer.insert_chunks([("adapter.pdf", "Adapter passage", [1.0, 0.0, 0.0])])
+        writer.refresh_fts_index()
+
+        retriever = ChunkRetrieverAdapter(store)
+        results = retriever.search_with_ids(
+            "Adapter",
+            [1.0, 0.0, 0.0],
+            top_k=1,
+        )
+
+        assert len(results) == 1
+        assert results[0].source == "adapter.pdf"

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.ingestion import ingest_folder
-from duckdb_knowledge_base.rag import ask
+from duckdb_knowledge_base.rag import create_rag_pipeline
 from duckdb_knowledge_base.store import ChunkStore
 
 
@@ -45,7 +45,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             count = ingest_folder(folder, settings, store)
             print(f"Indexed {count} chunks.")
         else:
-            answer = ask(args.question, settings, store, args.top_k)
+            answer = create_rag_pipeline(settings, store).ask(args.question, args.top_k)
             print(answer.text)
             if answer.sources:
                 print("\nSources:")

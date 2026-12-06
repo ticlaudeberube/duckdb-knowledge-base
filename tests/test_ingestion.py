@@ -93,6 +93,68 @@ def test_embed_and_store_sources_accepts_injected_document_embedder():
     ]
 
 
+def test_ingest_folder_accepts_injected_document_extractor(monkeypatch, tmp_path):
+    document = tmp_path / "document.pdf"
+    document.touch()
+
+    class FakeExtractor:
+        def extract(self, filepath):
+            assert filepath == document
+            return "## Page 1\nInjected extraction"
+
+    class FakeEmbedder:
+        def embed_documents(self, texts):
+            return [[0.1, 0.2] for _ in texts]
+
+    class FakeStore:
+        def __init__(self):
+            self.rows = []
+
+        def drop_vector_index(self):
+            pass
+
+        def refresh_fts_index(self):
+            pass
+
+        def create_vector_index(self):
+            pass
+
+        def reconcile_sources(self, _retained_sources):
+            return 0
+
+        @contextmanager
+        def replace_source(self, _source):
+            yield
+
+        def insert_chunks(self, rows):
+            self.rows.extend(rows)
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+    )
+    store = FakeStore()
+
+    monkeypatch.setattr(
+        ingestion,
+        "iter_documents",
+        lambda _folder: iter([document]),
+    )
+    monkeypatch.setattr(ingestion.ollama, "Client", lambda **_kwargs: object())
+
+    indexed = ingestion.ingest_folder(
+        tmp_path,
+        settings,
+        store,
+        document_embedder=FakeEmbedder(),
+        document_extractor=FakeExtractor(),
+    )
+
+    assert indexed == 1
+    assert len(store.rows) == 1
+
+
 def test_extract_image_text_uses_native_ocr(monkeypatch, tmp_path):
     class FakeOCR:
         def __init__(self, filepath, recognition_level):

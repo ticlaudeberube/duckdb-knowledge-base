@@ -5,7 +5,7 @@ import streamlit as st
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.ingestion import SUPPORTED_EXTENSIONS, ingest_folder
-from duckdb_knowledge_base.rag import Answer, ask
+from duckdb_knowledge_base.rag import Answer, create_rag_pipeline
 from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def _answer_question(question: str, settings: Settings, top_k: int) -> Answer:
         settings.embedding_dimensions,
         settings.memory_limit,
     ) as store:
-        return ask(question, settings, store, top_k)
+        return create_rag_pipeline(settings, store).ask(question, top_k)
 
 
 def _render_sidebar(settings: Settings) -> None:
