@@ -43,7 +43,28 @@ Verify:
 - dimension mismatch fails clearly;
 - empty indexes return actionable errors.
 
-Measure keyword-only, semantic-only, mixed, and unrelated queries.
+- retrieval query and answer latency at the default memory limit
+
+Use a fixed, reproducible evaluation corpus with:
+
+- keyword-only queries;
+- semantic-only queries;
+- mixed queries;
+- unrelated queries;
+- at least three relevant chunks or sources per category, where applicable;
+- explicit expected sources or chunk IDs for every relevant query.
+
+Report Recall@6, MRR, and answer quality for the fixed corpus. Treat the following as
+release gates:
+
+- no relevant-query regression against the recorded baseline;
+- at least 90% Recall@6 on the fixed relevant-query corpus;
+- at least 80% MRR on the fixed relevant-query corpus;
+- unrelated queries must not claim an answer is supported by retrieved context;
+- no increase in average retrieval latency beyond 20% over the baseline.
+
+Record the query corpus, score method, environment, model versions, database state,
+and measured baseline in the review report.
 
 ## 3. Ingestion correctness
 
@@ -62,6 +83,18 @@ Verify:
 
 Investigate source paths, metadata, memory behavior, and index freshness.
 
+Verify database integrity and write safety explicitly:
+
+- deletion and insertion for a source are atomic;
+- FTS refresh and vector-index refresh run only after the source transaction commits;
+- failed extraction does not delete or replace existing chunks for that source;
+- interrupted embedding or extraction leaves no partial source replacement;
+- existing chunks remain readable after rollback;
+- duplicate source paths do not create duplicate logical documents.
+
+Run source replacement and interruption checks against a temporary database and keep
+sample documents for any malformed-extraction reproduction.
+
 ## 4. API and data-model review
 
 Review `ChunkStore`, `Settings`, `Answer`, CLI arguments, and Streamlit state.
@@ -75,6 +108,15 @@ Check:
 - error types;
 - backward compatibility;
 - database migration behavior.
+
+Treat database compatibility as a versioned migration concern. Define and verify:
+
+- the current schema and index versions;
+- startup behavior for databases missing chat, FTS, or HNSW structures;
+- changing embedding dimensions with an existing database;
+- missing or incompatible HNSW/FTS metadata;
+- upgrade behavior and an explicit downgrade or rollback procedure;
+- whether migration work is transactional or requires an offline rebuild.
 
 ## 5. Security and privacy
 
@@ -104,6 +146,20 @@ Verify:
 - interrupted ingestion cannot corrupt data.
 
 Test direct and Docker execution separately.
+
+Include these operational failure and startup checks:
+
+- Docker startup when `./data/rag.duckdb` is absent;
+- Docker bind-mount behavior for ingestion and database paths;
+- concurrent CLI/web database access and the resulting lock behavior;
+- Ollama unavailable or unreachable at startup and at query time;
+- container restart with existing database, cache, and ingestion data;
+- missing or invalid database and ingestion permissions;
+- missing or invalid named volumes;
+- no `.env`, database, WAL, or source document is committed to Git.
+
+For Docker bind mounts, verify that the host database is a file rather than a
+directory created accidentally by Compose.
 
 ## 7. Test quality
 
@@ -137,6 +193,23 @@ Review:
 - `.gitignore`;
 - README setup completeness.
 
+Publish the baseline environment and commands in the review report:
+
+```bash
+uv sync --locked
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+docker compose build
+docker compose run --rm rag ingest
+docker compose run --rm rag ask "Health check query"
+docker compose up web
+```
+
+Report the Python, uv, Docker, Compose, DuckDB, Ollama, and host-platform versions
+used for each check. Use an isolated database and ingestion directory for destructive
+or migration tests.
+
 ## 9. Documentation consistency
 
 Check for contradictions among:
@@ -151,28 +224,154 @@ Check for contradictions among:
 
 ## 10. Review sequence
 
-1. Run existing tests, lint, and formatting checks.
-2. Fix ingestion or retrieval correctness blockers.
-3. Review configuration and Docker reliability.
-4. Implement chat persistence and conversation-aware MVP.
-5. Add retrieval evaluation and quality thresholds.
-6. Add rewriting or second-hop behavior only for positive measurements.
-7. Add UI/CLI polish and operational hardening.
-8. Publish final architecture and configuration documentation.
+1. Establish the baseline: run existing tests, lint, formatting checks, Docker build,
+   and direct/Docker smoke tests.
+2. Produce a severity-ranked findings report and preserve the baseline evidence.
+3. Fix or reject Blockers before feature work.
+4. Fix ingestion and retrieval correctness blockers and Majors.
+5. Fix configuration and Docker reliability Majors.
+6. Implement chat persistence and the conversation-aware MVP.
+7. Add retrieval evaluation and verify the quality thresholds.
+8. Add rewriting or second-hop behavior only for positive measurements.
+9. Add UI/CLI polish and operational hardening.
+10. Publish final architecture, migration, configuration, and test documentation.
+
+Keep review findings separate from implementation changes in the report. Do not
+mark a finding fixed until its verification test passes.
 
 ## Review reporting format
 
 Report findings in this order:
 
-1. severity;
-2. affected component;
-3. reproducible behavior or evidence;
-4. root cause;
-5. smallest fix;
-6. verification test.
+1. finding ID;
+2. severity;
+3. status (`open`, `fixed`, `accepted`, or `deferred`);
+4. affected component;
+5. reproducible behavior or evidence;
+6. root cause;
+7. smallest fix;
+8. verification test;
+9. milestone or follow-up owner.
 
 Severity levels:
 
 - **Blocker:** corrupts data, exposes private content, or prevents core use.
 - **Major:** incorrect answers or frequent runtime failure.
 - **Minor:** maintainability, UX, or documentation debt.
+
+## Review execution report
+
+### Baseline
+
+Executed on macOS with Python 3.11.13, uv 0.8.18, Docker 29.2.1, and Docker
+Compose 5.0.2:
+
+- `uv sync --locked`: passed
+- `docker compose config --quiet`: passed
+- `uv run pytest`: 23 passed
+- `uv run ruff check .`: passed
+- `uv run ruff format --check .`: passed
+- `docker compose build`: passed for both `rag` and `web`
+- Git tracked-file check: `.env`, DuckDB database/WAL files, and source documents
+  are not tracked
+
+Docker ingestion and web smoke tests require Ollama and were not run because an
+external Ollama instance was not configured in this review environment.
+
+### Findings
+
+#### F-001
+
+1. **Finding ID:** F-001
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Ingestion and chunk lifecycle
+5. **Reproducible behavior or evidence:** Index a supported file, remove that file
+   from `RAG_INGEST_DIR`, and run ingestion again. [ingestion.py](/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/src/duckdb_knowledge_base/ingestion.py)
+   discovers only existing files and never deletes chunk rows whose source path is no
+   longer in the folder.
+6. **Root cause:** Ingestion replaces chunks only for sources it successfully sees;
+   there is no reconciliation between the database source set and the discovered file
+   set.
+7. **Smallest fix:** After a successful folder scan/extraction, transactionally delete
+   chunks for resolved source paths not present in the successful current file set.
+   Empty or failed extraction should be deliberate: either delete the source only if
+   the file was successfully processed as empty, or retain existing chunks after a
+   malformed extraction.
+8. **Verification test:** Add a test that indexes two sources, removes one file, reruns
+   ingestion, and asserts `stats()` and search results contain only the remaining source.
+9. **Milestone or follow-up owner:** Before retrieval evaluation; required for ingestion
+   correctness.
+
+#### F-002
+
+1. **Finding ID:** F-002
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Docling initialization and per-file ingestion
+5. **Reproducible behavior or evidence:** A `DocumentConverter()` initialization error
+   or `converter.convert()` exception aborts `ingest_folder()`. Pending sources are
+   only flushed as they reach batch limits, and FTS/HNSW structures are recreated in
+   `finally` after the abort.
+6. **Root cause:** There is no per-file error boundary or fallback decision around
+   Docling conversion. Constructor failures are not covered by the import fallback,
+   and extraction exceptions abort the loop.
+7. **Smallest fix:** Catch and report per-file conversion failures; either fall back to
+   the existing PyMuPDF/native-OCR path or record the source as failed and continue.
+   Preserve the source's existing chunks if extraction fails, and include failed file
+   names/counts in the ingestion result.
+8. **Verification test:** Mock a Docling constructor/convert failure and assert later
+   files continue, failed sources retain existing chunks, and the CLI/UI reports the
+   failure.
+9. **Milestone or follow-up owner:** Ingestion correctness blocker before operational
+   hardening.
+
+#### F-003
+
+1. **Finding ID:** F-003
+2. **Severity:** Minor
+3. **Status:** Open
+4. **Affected component:** Retrieval provenance and answer API
+5. **Reproducible behavior or evidence:** `SearchResult` contains source, content, and
+   score, but the public `Answer` shape exposes only answer text and filenames. Chunk
+   IDs are not preserved in retrieval results or reported to callers.
+6. **Root cause:** The search tuple predates the planned provenance requirements and
+   does not expose chunk identity.
+7. **Smallest fix:** Extend retrieval results and `Answer` with chunk IDs and source
+   provenance, while retaining the current fields for backward compatibility.
+8. **Verification test:** Assert a retrieval result contains a stable chunk ID and that
+   answer provenance includes only chunk IDs actually used for final context.
+9. **Milestone or follow-up owner:** Conversation-aware chat implementation.
+
+#### F-004
+
+1. **Finding ID:** F-004
+2. **Severity:** Minor
+3. **Status:** Open
+4. **Affected component:** Test suite and release evidence
+5. **Reproducible behavior or evidence:** Existing tests validate store, chunking,
+   upload validation, and configuration basics, but do not include a fixed retrieval
+   corpus, Recall@6/MRR thresholds, retrieval latency measurement, or malformed
+   extraction and Ollama-failure behavior.
+6. **Root cause:** The test suite is unit-oriented and lacks behavior-based retrieval
+   evaluation fixtures and operational failure coverage.
+7. **Smallest fix:** Add a small fixed evaluation corpus and deterministic mocked
+   Ollama tests first; then add source-removal, malformed-extraction, and Docker
+   startup smoke coverage.
+8. **Verification test:** Run the added corpus and assert the gates in this plan; run
+   the mocked Ollama failure tests and source-removal test.
+9. **Milestone or follow-up owner:** Before multi-hop or rewrite implementation.
+
+### Documentation consistency
+
+README, architecture, Compose, `.env.example`, CLI help, and source defaults are
+consistent on the current baseline:
+
+- Docker database path: `/data/rag.duckdb`
+- Docker ingestion path: `/data/ingestion`
+- Direct database default: `rag.duckdb`
+- Direct ingestion default: `data/ingestion`
+- Current chat is single-hop and session state is not persisted
+
+The multi-hop plan correctly identifies the remaining persistence and chat
+architecture work and does not claim that chat persistence already exists.
