@@ -2,6 +2,19 @@
 
 ## Latest refresh: 2026-12-06
 
+### Operational refresh
+
+- Verified Docker Compose builds both `rag` and `web`.
+- Reproduced and fixed the absent-database bind-mount defect by mounting
+  `./data` at `/data` instead of bind-mounting a host database path that Docker
+  may create as a directory.
+- The local Ollama daemon and nomic/`qwen2.5:3b` availability were verified.
+- Docker PDF extraction was started successfully but exceeded the available
+  smoke-test window on CPU, so it was stopped without a staged commit.
+- Direct macOS ingestion was started and batch embeddings were confirmed, but
+  the large PDF exceeded the available live-evaluation window and was stopped
+  before a full corpus baseline.
+
 This refresh is based on the project after the four new engineering skills and the
 chat, conversation, contextualization, and second-hop work were added.
 

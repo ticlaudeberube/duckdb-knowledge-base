@@ -50,15 +50,16 @@ enabled.
 │       │ /data/rag.duckdb   │           │ host.docker.internal   │     │
 │       └─────────┬──────────┘           └──────────┬─────────────┘     │
 │                 │                                 │                    │
-│   bind-mounted database/file          embedding and chat models        │
+│   bind-mounted data directory         embedding and chat models        │
 │                                                                       │
 └───────────────────────────────────────────────────────────────────────┘
 ```
 
 There is **no separate DuckDB container or database server**. DuckDB is loaded
 as an in-process Python library. The DuckDB file is stored persistently outside
-the application container at `/data/rag.duckdb` in Docker and is bind-mounted
-from the host file `./data/rag.duckdb`.
+the application container at `/data/rag.duckdb` in Docker. Compose bind-mounts
+the host `./data` directory at `/data`, allowing DuckDB to create `rag.duckdb`
+safely when it is absent.
 
 Each CLI or Streamlit operation owns one scoped DuckDB connection and passes it
 to chunk and conversation stores. Stores do not close a caller-owned connection,
@@ -95,13 +96,13 @@ docker compose run --rm rag ingest
 docker compose run --rm rag ask "Summarize the key findings"
 ```
 
-The CLI service mounts only the database file and ingestion folder:
+The CLI service mounts the host data directory:
 
-- host database: `./data/rag.duckdb`
+- host data: `./data`
 - container database: `/data/rag.duckdb`
 - host ingestion: `./data/ingestion`
 - container ingestion: `/data/ingestion`
-- Docker mode: database and ingestion folder are writable; no other `data` content is mounted
+- Docker mode: the host `./data` directory is writable
 
 This service has access to the persistent database and ingestion folder while
 document changes remain on the host under `./data/ingestion`.
@@ -124,7 +125,7 @@ port only on the host loopback address:
 host 127.0.0.1:8501 -> container 8501
 ```
 
-The web service mounts `./data/rag.duckdb` and `./data/ingestion` read-write.
+The web service mounts `./data` read-write.
 Browser uploads are saved into the host ingestion folder. It shares the same
 database file and named caches as the CLI service.
 
