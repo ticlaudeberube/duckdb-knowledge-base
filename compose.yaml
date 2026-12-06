@@ -29,8 +29,7 @@ services:
       RAG_MAX_HOPS: ${RAG_MAX_HOPS:-1}
       RAG_FOLLOW_UP_MAX_CHARS: ${RAG_FOLLOW_UP_MAX_CHARS:-256}
     volumes:
-      - ./data/rag.duckdb:/data/rag.duckdb
-      - ./data/ingestion:/data/ingestion
+      - ./data:/data
       - duckdb_extensions:/root/.duckdb
       - docling_cache:/root/.cache/huggingface
   web:
@@ -72,8 +71,7 @@ services:
       RAG_MAX_HOPS: ${RAG_MAX_HOPS:-1}
       RAG_FOLLOW_UP_MAX_CHARS: ${RAG_FOLLOW_UP_MAX_CHARS:-256}
     volumes:
-      - ./data/rag.duckdb:/data/rag.duckdb
-      - ./data/ingestion:/data/ingestion
+      - ./data:/data
       - duckdb_extensions:/root/.duckdb
       - docling_cache:/root/.cache/huggingface
 

@@ -21,8 +21,10 @@ mkdir -p data/ingestion
 ```
 
 Docker runs the Python app and embedded DuckDB together, persisting the database
-under `./data`. Ollama remains on the host; on macOS, the container connects to it
-through `host.docker.internal`.
+under `./data/rag.duckdb`. Ollama remains on the host; on macOS, the container
+connects to it through `host.docker.internal`. Compose mounts the host `./data`
+directory, so an absent database is created by DuckDB instead of Docker creating
+`rag.duckdb` as a directory.
 
 Docker Compose reads the root `.env` automatically. Update it to change model
 names or the DuckDB memory limit; `.env.example` documents the expected values.
