@@ -13,7 +13,14 @@ from duckdb_knowledge_base.protocols import ChunkWriter, DocumentEmbedder
 from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
-SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
+SUPPORTED_EXTENSIONS = {
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".txt",
+    ".md",
+    ".docx",
+}
 
 
 class OllamaDocumentEmbedder:
@@ -53,7 +60,12 @@ class OllamaDocumentEmbedder:
 
 class NativeDocumentExtractor:
     def extract(self, filepath: Path) -> str:
-        if filepath.suffix.lower() == ".pdf":
+        suffix = filepath.suffix.lower()
+        if suffix in {".txt", ".md"}:
+            return filepath.read_text(encoding="utf-8")
+        if suffix == ".docx":
+            return extract_docx_text(filepath)
+        if suffix == ".pdf":
             return extract_pdf_text(filepath)
         return extract_image_text(filepath)
 
@@ -67,6 +79,42 @@ class DoclingDocumentExtractor:
     def extract(self, filepath: Path) -> str:
         result = self._converter.convert(str(filepath))
         return result.document.export_to_markdown()
+
+
+class RoutedDocumentExtractor:
+    def __init__(self) -> None:
+        self._native = NativeDocumentExtractor()
+        try:
+            self._docling = DoclingDocumentExtractor()
+        except (ImportError, OSError) as error:
+            self._docling = None
+            LOGGER.warning(
+                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+                "where available.",
+                error,
+            )
+        except Exception as error:  # noqa: BLE001 - third-party initialization varies
+            self._docling = None
+            LOGGER.warning(
+                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+                "where available.",
+                error,
+            )
+
+    def extract(self, filepath: Path) -> str:
+        suffix = filepath.suffix.lower()
+        if suffix in {".txt", ".md", ".docx"}:
+            return self._native.extract(filepath)
+        if self._docling is not None:
+            try:
+                return self._docling.extract(filepath)
+            except Exception as error:  # noqa: BLE001 - fallback must cover Docling failures
+                LOGGER.warning(
+                    "Docling failed for %s (%s); attempting the native fallback",
+                    filepath,
+                    error,
+                )
+        return self._native.extract(filepath)
 
 
 def extract_image_text(filepath: Path) -> str:
@@ -96,6 +144,26 @@ def extract_pdf_text(filepath: Path) -> str:
                     pages.append(f"## Page {page_number}\n{text}")
     markdown = "\n\n".join(pages)
     return markdown
+
+
+def extract_docx_text(filepath: Path) -> str:
+    try:
+        from docx import Document
+    except ImportError as error:
+        raise RuntimeError(
+            "DOCX ingestion is unavailable. Install the `python-docx` dependency."
+        ) from error
+
+    document = Document(str(filepath))
+    paragraphs = [
+        paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()
+    ]
+    for table in document.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                paragraphs.append(" | ".join(cells))
+    return "\n\n".join(paragraphs)
 
 
 def iter_documents(folder: Path) -> Iterator[Path]:
@@ -164,22 +232,7 @@ def ingest_folder(
     document_extractor: "object | None" = None,
 ) -> int:
     if document_extractor is None:
-        try:
-            document_extractor = DoclingDocumentExtractor()
-        except (ImportError, OSError) as error:
-            document_extractor = NativeDocumentExtractor()
-            LOGGER.warning(
-                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                "where available.",
-                error,
-            )
-        except Exception as error:  # noqa: BLE001 - third-party converter initialization varies
-            document_extractor = NativeDocumentExtractor()
-            LOGGER.warning(
-                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                "where available.",
-                error,
-            )
+        document_extractor = RoutedDocumentExtractor()
     ollama_client = ollama.Client(host=settings.ollama_host)
     indexed = 0
     pending_sources: list[tuple[str, list[str]]] = []
@@ -232,18 +285,7 @@ def ingest_folder(
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
             try:
-                try:
-                    markdown = document_extractor.extract(filepath)
-                except Exception as extraction_error:
-                    if isinstance(document_extractor, DoclingDocumentExtractor):
-                        LOGGER.warning(
-                            "Docling failed for %s (%s); attempting the native fallback",
-                            filepath,
-                            extraction_error,
-                        )
-                        markdown = NativeDocumentExtractor().extract(filepath)
-                    else:
-                        raise
+                markdown = document_extractor.extract(filepath)
             except Exception as error:
                 failed_count += 1
                 LOGGER.exception("Extraction failed for %s; retaining existing chunks", filepath)

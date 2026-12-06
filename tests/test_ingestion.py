@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from types import ModuleType, SimpleNamespace
 
 import pymupdf
+import pytest
+from docx import Document
 
 from duckdb_knowledge_base import ingestion
 from duckdb_knowledge_base.ingestion import _embed_and_store_sources, extract_image_text
@@ -194,6 +196,53 @@ def test_extract_pdf_text_reads_text_pages(tmp_path):
         document.save(pdf_path)
 
     assert ingestion.extract_pdf_text(pdf_path) == "## Page 1\nA text-based PDF"
+
+
+@pytest.mark.parametrize(
+    ("filename", "content"),
+    [
+        ("notes.txt", "Plain text content"),
+        ("readme.md", "# Heading\n\nMarkdown content"),
+    ],
+)
+def test_native_text_extractors_read_utf8(tmp_path, filename, content):
+    filepath = tmp_path / filename
+    filepath.write_text(content, encoding="utf-8")
+
+    assert ingestion.NativeDocumentExtractor().extract(filepath) == content
+
+
+def test_docx_extractor_reads_paragraphs_and_tables(tmp_path):
+    filepath = tmp_path / "document.docx"
+    document = Document()
+    document.add_heading("Document title", level=1)
+    document.add_paragraph("Document paragraph")
+    table = document.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Name"
+    table.cell(0, 1).text = "Value"
+    table.cell(1, 0).text = "Alpha"
+    table.cell(1, 1).text = "Beta"
+    document.save(filepath)
+
+    text = ingestion.extract_docx_text(filepath)
+
+    assert "Document title" in text
+    assert "Document paragraph" in text
+    assert "Name | Value" in text
+    assert "Alpha | Beta" in text
+
+
+def test_iter_documents_includes_text_markdown_and_docx(tmp_path):
+    for filename in ("notes.txt", "readme.md", "guide.docx", "notes.rtf"):
+        (tmp_path / filename).write_bytes(b"content")
+
+    paths = list(ingestion.iter_documents(tmp_path))
+
+    assert {path.name for path in paths} == {
+        "notes.txt",
+        "readme.md",
+        "guide.docx",
+    }
 
 
 def test_ingest_folder_falls_back_when_docling_cannot_import(monkeypatch, tmp_path):

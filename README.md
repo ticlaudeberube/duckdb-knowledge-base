@@ -59,7 +59,7 @@ docker compose run --rm rag ask "Summarize the key findings"
 
 You can pass a different input folder with `ingest ./my-documents`. The database
 and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
-are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP.
+are PDF, DOCX, Markdown, plain text, PNG, and JPG.
 
 On macOS, direct `uv` ingestion uses PyMuPDF for PDFs and Apple's built-in Vision
 OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on

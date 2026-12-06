@@ -130,10 +130,10 @@ def _render_sidebar(settings: Settings) -> None:
 
     with st.sidebar.form("upload_documents", clear_on_submit=True):
         uploads = st.file_uploader(
-            "Add PDFs or images",
+            "Add documents",
             type=UPLOAD_TYPES,
             accept_multiple_files=True,
-            help="Supported: PDF, PNG, JPG, TIFF, and WebP.",
+            help="Supported: PDF, DOCX, Markdown, text, PNG, and JPG.",
         )
         submit_uploads = st.form_submit_button(
             "Save & index",

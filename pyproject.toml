@@ -9,6 +9,7 @@ dependencies = [
     "ocrmac>=1.0.1 ; sys_platform == 'darwin'",
     "ollama>=0.6.5",
     "pymupdf>=1.26,<2.0",
+    "python-docx>=1.2.0",
     "python-dotenv>=1.2.4",
     "streamlit>=1.45.0",
 ]

@@ -18,10 +18,11 @@ The following review and MVP work is implemented:
 - persisted single-hop chat sessions through `ConversationStore`;
 - CLI and Streamlit chat session entry points;
 - environment-driven chunking, retrieval, prompt, history, and web settings.
+- UTF-8 plain-text and Markdown ingestion;
+- DOCX paragraph and table ingestion.
 
 The following items remain planned:
 
-- `.txt`, `.md`, and `.docx` extractors;
 - opt-in query rewriting;
 - optional second-hop retrieval.
 
@@ -77,21 +78,15 @@ relevance; added complexity has measured value.
 
 ## Phase 3.1: expand text ingestion
 
-- Add first-class plain-text ingestion for `.txt` files.
-- Add Markdown ingestion for `.md` files, preserving headings and separating
-  fenced or structured content without treating every line as an independent
-  document.
-- Add DOCX ingestion for `.docx` files using a maintained extraction dependency
-  or an optional extractor.
-- Add format detection, deterministic discovery, empty-document handling,
-  malformed-file handling, and upload validation for each format.
-- Preserve source paths and, where extraction provides them, heading or
-  section metadata.
-- Add extractor fixtures and tests for encoding, paragraphs, tables, headings,
-  embedded content, and extraction failures.
-
-**Exit:** text and DOCX sources use the same chunking, embedding, transactional
-replacement, HNSW, FTS, provenance, and removal behavior as existing formats.
+- Plain text `.txt` and Markdown `.md` ingestion are implemented with UTF-8
+  reading.
+- DOCX `.docx` ingestion is implemented for paragraphs and tables.
+- Encoding detection remains deferred; sources are explicitly read as UTF-8
+  unless DOCX provides its own text representation.
+- Add malformed-file handling, encoding fixtures, embedded DOCX content handling,
+  and richer Markdown/section metadata as separate work.
+- Preserve source paths and heading or section metadata only when extraction
+  provides reliable values.
 
 ## Phase 4: deliver conversation-aware single-hop chat
 

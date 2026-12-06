@@ -6,9 +6,11 @@ strategy. Configuration names and defaults are listed in the
 
 ## Extraction and chunking
 
-The default ingested formats are PDF, PNG, JPG/JPEG, TIF/TIFF, and WebP. Docker
-uses Docling where available; direct macOS ingestion uses PyMuPDF and Apple's
-Vision OCR.
+The default ingested formats are PDF, DOCX, Markdown, plain text, PNG, and
+JPG. Docker uses Docling for PDF/images where
+available; direct macOS ingestion uses PyMuPDF and Apple's Vision OCR.
+Markdown and text files are read as UTF-8, and DOCX paragraphs/tables are
+converted to text.
 
 Extracted text is converted into passages with `chunk_text()`:
 
@@ -107,9 +109,8 @@ be followed by:
 The fixed evaluation gates are recorded in the
 [whole-project review plan](./plans/whole-project-review-plan.md).
 
-## Planned text ingestion
+## Text encoding
 
-Plain text, Markdown, and DOCX ingestion are planned but are not current
-supported formats. They should be added behind explicit extractors with format
-tests and source metadata. The implementation belongs on the roadmap rather
-than being implied by PDF/image extraction documentation.
+Plain text and Markdown files are currently read explicitly as UTF-8.
+Automatic encoding detection remains deferred. DOCX text is extracted through
+the package-defined document XML representation.

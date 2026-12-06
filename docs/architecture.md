@@ -151,10 +151,11 @@ at `/data/ingestion` in both application containers.
 Supported formats are:
 
 - PDF: `.pdf`
+- DOCX: `.docx`
+- Markdown: `.md`
+- Plain text: `.txt`
 - PNG: `.png`
-- JPEG: `.jpg`, `.jpeg`
-- TIFF: `.tif`, `.tiff`
-- WebP: `.webp`
+- JPG: `.jpg`
 
 Indexing recursively scans the selected folder. File discovery is sorted by
 path, and only supported file extensions are processed.
@@ -264,10 +265,12 @@ supported document. It is not an incremental document watcher.
 
 ### Parsing and chunking
 
-Docker ingestion converts each currently supported PDF or image source file
-with Docling and exports the result to Markdown. Direct macOS ingestion
-extracts PDF text with PyMuPDF and uses Apple Vision OCR for images and scanned
-PDF pages. `chunk_text()` divides the extracted text into passages using
+Docker ingestion converts PDF and image source files with Docling when
+available and exports text to Markdown. Direct macOS ingestion extracts PDF
+text with PyMuPDF and uses Apple Vision OCR for images and scanned PDF pages.
+Markdown and plain text files are read as UTF-8. DOCX files are converted from
+paragraph and table content with `python-docx`. `chunk_text()` divides the
+extracted text into passages using
 `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are omitted.
 
 Embedding work is batched. The application sends up to `RAG_EMBEDDING_BATCH_SIZE`
@@ -504,9 +507,8 @@ automatic retry or fallback model.
 
 ### Unsupported or unreadable files
 
-The folder scanner ignores unsupported extensions. It currently supports PDF,
-PNG, JPG/JPEG, TIFF, and WebP. Plain text, Markdown, and DOCX formats are
-planned and are not represented by the `.env.example` or upload implementation.
+The folder scanner ignores unsupported extensions. It supports PDF, DOCX,
+Markdown, plain text, PNG, and JPG.
 Per-file extraction failures are reported and existing source chunks are
 retained. The HNSW and FTS finalization blocks still run after extraction work.
 

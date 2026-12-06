@@ -17,7 +17,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    ingest_parser = commands.add_parser("ingest", help="Index PDFs and images from a folder")
+    ingest_parser = commands.add_parser(
+        "ingest",
+        help="Index documents, text, Markdown, PDFs, and images from a folder",
+    )
     ingest_parser.add_argument(
         "folder",
         nargs="?",
