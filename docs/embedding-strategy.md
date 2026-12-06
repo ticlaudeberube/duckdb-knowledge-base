@@ -30,8 +30,8 @@ application uses model-specific task prefixes when the configured model is
 Nomic:
 
 ```text
-document: search_document: <passage>
-query:    search_query: <question>
+document input: search_document: <passage>
+query input:    search_query: <question>
 ```
 
 The document and query prefixes are intentionally different. This keeps query
@@ -51,7 +51,8 @@ mixed with embeddings produced by a different model or dimensions.
 The application rejects:
 
 - a query embedding with the wrong dimension;
-- a document embedding count that differs from the batch size;
+- a document embedding count that differs from the number of inputs in that
+  request;
 - document embeddings with an unexpected dimension.
 
 ## Embedding batches
@@ -93,7 +94,10 @@ The prompt budget uses:
 
 This is an application-level guard, not an exact tokenizer. Ollama failures
 and dimension mismatches are reported without silently falling back to a
-different model.
+different model. The answer generator truncates retrieved evidence to the
+estimated remaining budget but does not truncate the question or history.
+`RAG_HISTORY_TURNS` limits history by turn-pair count, not character count, so
+unusually long inputs can still exceed the model's actual context window.
 
 ## Evaluation and reindexing
 
@@ -115,21 +119,34 @@ Plain text and Markdown files are currently read explicitly as UTF-8.
 Automatic encoding detection remains deferred. DOCX text is extracted through
 the package-defined document XML representation.
 
-## Optional second-hop retrieval
+## Optional chat retrieval stages
 
-Multi-hop retrieval is disabled by default and can be enabled with
-`RAG_MULTI_HOP_ENABLED=true`. When enabled, the application performs one
+Chat query contextualization is disabled by default. When
+`RAG_REWRITE_ENABLED=true` and a persisted chat turn has history, the
+application may use that history to create a standalone initial search query.
+The original user question remains the answer model's question. This stage does
+not run for stateless `ask()` calls.
+
+The separate evidence-gap second hop is also disabled by default and can be
+enabled with `RAG_MULTI_HOP_ENABLED=true` and `RAG_MAX_HOPS=2`. It performs one
 initial hybrid retrieval pass, asks for a strictly formatted evidence-gap
-decision, and may execute at most one follow-up retrieval.
+decision, and may execute at most one follow-up retrieval. The follow-up stops
+if it is empty, oversized, duplicated, returns no unseen chunk, or would exceed
+the prompt context budget.
 
-The follow-up stops if it is empty, oversized, duplicated, malformed,
-returns no unseen chunk, or would exceed the prompt context budget. Query
-rewriting remains deferred; the follow-up query is proposed directly from
-the evidence-gap decision.
+Measure contextualization independently with:
 
-Automated A/B evaluation is available through:
+```bash
+uv run duckdb-knowledge-base evaluate-chat \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```
+
+Measure the second hop separately with:
 
 ```bash
 uv run duckdb-knowledge-base evaluate-multi-hop \
   --corpus docs/evaluations/multi-hop-corpus.json
 ```
+
+See the [multi-hop retrieval usage guide](./multi-hop-usage.md) for runtime
+behavior, evaluation limitations, and activation criteria.

@@ -1,9 +1,10 @@
 # Project Roadmap
 
-This roadmap orders the project review and planned multi-turn chat work. It
-prioritizes correctness and evidence quality before adding model calls or
-interface features. There are no calendar dates; each phase starts when its
-prerequisites and exit criteria are met.
+This roadmap records completed project-review and chat implementation work,
+along with remaining evaluation and maintenance priorities. It prioritizes
+correctness and evidence quality before enabling optional model-call features.
+There are no calendar dates; each phase starts when its prerequisites and exit
+criteria are met.
 
 ## Implementation status
 
@@ -17,17 +18,19 @@ The following review and MVP work is implemented:
   generation;
 - persisted single-hop chat sessions through `ConversationStore`;
 - CLI and Streamlit chat session entry points;
-- environment-driven chunking, retrieval, prompt, history, and web settings.
+- environment-driven chunking, retrieval, prompt, history, and web settings;
 - UTF-8 plain-text and Markdown ingestion;
-- DOCX paragraph and table ingestion.
-- feature-gated evidence-gap second-hop retrieval.
+- DOCX paragraph and table ingestion;
+- opt-in chat query contextualization, disabled by default;
+- feature-gated evidence-gap second-hop retrieval, disabled by default;
+- separate evaluation commands for chat contextualization and second-hop retrieval.
 
-The following items remain planned:
+The following measurement work remains:
 
-- opt-in query rewriting;
-- multi-hop quality and go/no-go evaluation;
-- enabling the feature-gated second-hop foundation in normal use only after
-  it demonstrates an answer-quality benefit.
+- broaden the evaluation corpus with representative, source-verified questions;
+- manually review per-case answers and evidence for unsupported claims;
+- establish quality and latency gates before enabling either optional stage in
+  normal use.
 
 For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
 For multi-turn chat implementation details, see the
@@ -37,7 +40,8 @@ For multi-turn chat implementation details, see the
 
 - Run tests, lint, formatting, and the documented local/Docker workflows.
 - Confirm supported operating systems and dependency installation paths.
-- Create a small retrieval evaluation set using the current single-turn flow.
+- Create and maintain a fixed retrieval evaluation set using the current
+  single-turn flow.
 - Record baseline answer quality, source relevance, ingestion time, and errors.
 
 **Exit:** current behavior and supported runtime matrix are documented, and
@@ -104,13 +108,14 @@ single-hop conversation flow does not regress groundedness or overflow context.
 
 ## Phase 5: evaluate rewriting and a second retrieval hop
 
-- Keep standalone-query rewriting deferred until it is needed for measured
-  follow-up failures.
-- Evaluate the feature-gated evidence-gap detector and one additional retrieval
-  pass against the baseline single-hop and conversation-aware flows.
-- Keep `RAG_MULTI_HOP_ENABLED=false` and `RAG_MAX_HOPS=1` until evaluation
-  demonstrates a benefit.
-- Track latency, unsupported claims, duplicate queries, and context usage.
+- Evaluate `RAG_REWRITE_ENABLED` with `evaluate-chat`, which isolates query
+  contextualization from second-hop behavior.
+- Evaluate `RAG_MULTI_HOP_ENABLED` with `evaluate-multi-hop`, which keeps
+  rewriting disabled to isolate the second-hop effect.
+- Keep both optional stages disabled by default until the expanded corpus
+  demonstrates a quality benefit at acceptable latency.
+- Review per-case answers and evidence; automatic answer-term matching is only
+  a lexical smoke check, not an unsupported-claim judge.
 
 **Exit:** each enabled capability meets quality and stopping-rule gates; remove
 or keep disabled any capability that fails them.

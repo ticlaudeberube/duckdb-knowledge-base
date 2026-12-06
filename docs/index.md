@@ -8,8 +8,8 @@ Start here for the DuckDB Knowledge Base documentation.
   ingestion, and deployment.
 - [Embedding strategy](./embedding-strategy.md) — chunking, Ollama task prefixes,
   vector dimensions, hybrid retrieval, and reindex requirements.
-- [Multi-hop retrieval usage](./multi-hop-usage.md) — enablement, runtime flow,
-  stop rules, evaluation, and interpretation.
+- [Multi-hop retrieval usage](./multi-hop-usage.md) — chat query contextualization,
+  second-hop enablement, runtime flow, stop rules, evaluation, and interpretation.
 - [README](../README.md) — setup, configuration, and everyday CLI/web usage.
 
 ## Plans

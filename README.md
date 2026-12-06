@@ -17,7 +17,7 @@ hybrid vector/full-text retrieval.
 ```bash
 ollama pull nomic-embed-text
 ollama pull qwen2.5:3b
-mkdir -p docs
+mkdir -p data/ingestion
 ```
 
 Docker runs the Python app and embedded DuckDB together, persisting the database
@@ -43,23 +43,25 @@ Start the Streamlit interface at <http://localhost:8501>:
 docker compose up --build web
 ```
 
-Upload PDFs or images in the sidebar, then ask questions in the chat. Uploads
-are saved under `./data/ingestion` and indexed into the same persistent database used by
-the CLI. You can also add files to `./data/ingestion` yourself and select **Index
-documents already in folder**.
+Upload supported documents in the sidebar, then ask questions in the chat.
+Uploads are saved under `./data/ingestion` and indexed into the same persistent
+database used by the CLI. You can also add files to `./data/ingestion` yourself
+and select **Index documents already in folder**.
 
 ## Use the CLI with Docker
 
-Put PDF or image files under `data/ingestion/`, then run:
+Put supported documents under `data/ingestion/`, then run:
 
 ```bash
 docker compose run --rm rag ingest
 docker compose run --rm rag ask "Summarize the key findings"
 ```
 
-You can pass a different input folder with `ingest ./my-documents`. The database
-and persistent HNSW index are stored in `./data/rag.duckdb`. Supported file types
-are PDF, DOCX, Markdown, plain text, PNG, and JPG.
+The Docker service mounts `data/ingestion` as its document folder. To ingest a
+different host folder, copy its files into that folder or add an explicit
+Compose mount; a path passed to `ingest` is resolved inside the container. The
+database and persistent HNSW index are stored in `./data/rag.duckdb`. Supported
+file types are PDF, DOCX, Markdown, plain text, PNG, and JPG.
 
 On macOS, direct `uv` ingestion uses PyMuPDF for PDFs and Apple's built-in Vision
 OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on
@@ -101,7 +103,8 @@ uv run duckdb-knowledge-base evaluate-chat \
   --corpus docs/evaluations/multi-hop-corpus.json
 ```
 
-`evaluate-multi-hop` compares single-hop and two-hop runs with rewriting disabled.
+`evaluate-multi-hop` compares single-hop and two-hop runs with rewriting
+disabled.
 `evaluate-chat` compares raw and history-contextualized queries with multi-hop
 disabled. Both use the same DuckDB index and report summary metrics, latency
 deltas, and per-case answers and retrieval diagnostics.

@@ -3,7 +3,7 @@
 ## Purpose
 
 The DuckDB Knowledge Base is a local-first retrieval-augmented generation (RAG)
-application. It converts PDF and image documents into searchable text chunks,
+application. It converts supported documents into searchable text chunks,
 stores those chunks and their vector embeddings in an embedded DuckDB database,
 retrieves relevant passages using hybrid vector and full-text search, and sends
 that context to an Ollama-hosted chat model.
@@ -19,8 +19,10 @@ implementations.
 
 The default RAG retrieval is single-hop: one question produces one embedding,
 one hybrid search pass, and one answer. Conversation-aware chat can send bounded
-persisted history to the answer model. The optional second-hop foundation adds
-at most one evidence-gap follow-up retrieval when explicitly enabled.
+persisted history to the answer model and, when separately enabled, use that
+history to contextualize the initial search query. The optional second-hop
+foundation adds at most one evidence-gap follow-up retrieval when explicitly
+enabled.
 
 ## Architecture at a Glance
 
@@ -127,7 +129,7 @@ database file and named caches as the CLI service.
 Ollama provides two model-dependent operations:
 
 - document and query embeddings; and
-- answer generation.
+- chat generation for answers and optional query/evidence-gap decisions.
 
 Default models are:
 
@@ -295,7 +297,8 @@ structures valid if parsing or embedding work fails.
 ### Query flow
 
 ```text
-question
+question + optional chat history
+  -> optional chat query contextualization (chat turns with history only)
   -> Nomic-compatible query embedding
   -> DuckDB HNSW vector candidates
   -> DuckDB BM25 keyword candidates
@@ -306,19 +309,28 @@ question
   -> answer and unique source list
 ```
 
-The `ask()` function:
+`RAGPipeline.ask()`:
 
 1. validates the question and `top_k`;
-2. formats the question for the configured embedding model;
-3. creates a query embedding through Ollama;
-4. validates the returned vector dimension;
-5. asks `ChunkStore.search()` for relevant passages;
+2. optionally contextualizes the initial search query when rewriting is enabled
+   and chat history is present;
+3. formats the retrieval query for the configured embedding model;
+4. creates a query embedding through Ollama and validates its dimension;
+5. searches for relevant passages and may perform one feature-gated second hop;
 6. assembles a context block containing source paths and passage text;
-7. sends that context to the chat model; and
-8. returns the answer and deduplicated source paths.
+7. sends the original question, history, and retrieved context to the chat model;
+   and
+8. returns the answer, source paths, chunk IDs, and retrieval diagnostics.
 
 The chat prompt explicitly instructs the model to answer using only the supplied
 context and to state if the context does not contain the answer.
+
+Prompt budgeting uses a character estimate rather than the model tokenizer. The
+answer generator reduces retrieved context to the estimated space remaining
+after the fixed instructions, question, and history. It does not truncate the
+question or history; `RAG_HISTORY_TURNS` limits the number of turn pairs, not
+their character length. Very long messages can therefore exceed the model's
+actual context window despite the evidence-context guard.
 
 ### Hybrid retrieval
 
@@ -356,26 +368,30 @@ The optional round is bounded by the configured follow-up length, prompt
 budget, and unseen-chunk requirement. It deduplicates merged results by chunk
 ID and never performs more than one follow-up retrieval.
 
-`ask()` is stateless: it sends only the current question and passages retrieved
-for that question to Ollama. `ask_chat()` loads bounded persisted history and
-passes it as conversational context, but it does not perform another retrieval
-round or include prior claims as evidence. Streamlit and CLI persist chat
-messages through `ConversationStore`.
+`ask()` is stateless: it has no conversation history and does not use query
+contextualization. `ask_chat()` loads bounded persisted history. By default,
+the latest user question is still the initial retrieval query; when
+`RAG_REWRITE_ENABLED=true`, history may be used to contextualize that query.
+The answer model always receives the original question and does not treat prior
+assistant claims as retrieved evidence. If both multi-hop settings enable it,
+`ask_chat()` can also perform one evidence-gap follow-up retrieval. Streamlit
+and CLI persist chat messages through `ConversationStore`.
 
 Consequently, a standalone follow-up such as "Who founded that company?" may
-fail unless the missing subject is already included in the current question.
-Likewise, a question requiring evidence from multiple unrelated retrieval steps
-may receive an incomplete answer or an answer stating that the context is
-insufficient.
+fail when query contextualization is disabled or cannot resolve the reference.
+Likewise, a question requiring evidence from multiple retrieval steps may
+receive an incomplete answer or an answer stating that the context is
+insufficient, especially when the optional second hop is disabled.
 
-It does not yet implement query rewriting. The follow-up query comes directly
-from structured evidence-gap detection. Query rewriting and broader retrieval
-loops remain deferred until they demonstrate measured benefit.
+Query contextualization and second-hop retrieval are independent, opt-in
+features and remain disabled by default until broader evaluation demonstrates
+their value. The follow-up query comes from structured evidence-gap detection;
+arbitrary retrieval loops are not implemented.
 
 See [Multi-hop retrieval usage](./multi-hop-usage.md) for enablement,
 runtime flow, stopping rules, live evaluation, and activation criteria.
 The [multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) contains
-the phased design, deferred rewrite work, rollout sequence, and risks.
+the phased design, evaluation gates, rollout sequence, and risks.
 
 ## Streamlit Application Architecture
 
@@ -400,8 +416,9 @@ long-lived Streamlit session state.
 
 The application persists chat sessions and bounded recent history in DuckDB.
 Streamlit active-session state identifies the current session after reruns.
-Ollama retrieval is single-hop by default. The evidence-gap second-hop foundation
-is feature-gated and disabled unless both multi-hop settings are enabled.
+Retrieval is single-hop by default. Chat query contextualization and the
+evidence-gap second hop are independent, feature-gated stages and disabled by
+default.
 
 ## Configuration
 
@@ -421,6 +438,9 @@ and an optional `.env` file.
 | `OLLAMA_NUM_CTX` | `4096` | `4096` | Chat context length |
 | `OLLAMA_NUM_PREDICT` | `512` | `512` | Maximum answer tokens |
 | `RAG_HISTORY_TURNS` | `4` | `4` | Recent complete conversation turn pairs |
+| `RAG_REWRITE_ENABLED` | `false` | `false` | Contextualize chat queries when history exists |
+| `RAG_REWRITE_MAX_CHARS` | `256` | `256` | Maximum accepted standalone-query length |
+| `RAG_REWRITE_MAX_TOKENS` | `128` | `128` | Rewrite response token budget |
 | `RAG_TOP_K` | `6` | `6` | Default retrieved passage count |
 | `RAG_TOP_K_OPTIONS` | `3,4,5,6,8,10` | `3,4,5,6,8,10` | Streamlit top-k choices |
 | `RAG_CHUNK_SIZE` | `1000` | `1000` | Characters per chunk |
@@ -436,9 +456,10 @@ and an optional `.env` file.
 | `RAG_FOLLOW_UP_MAX_CHARS` | `256` | `256` | Maximum follow-up query length |
 
 Positive integers are validated for context length, output length, embedding
-dimensions, history turns, top-k, chunk boundaries, embedding batch size,
-candidate multiplier, and prompt budget values. Chunk overlap must be smaller
-than chunk size. Top-k options must be comma-separated positive integers.
+dimensions, history turns, rewrite limits, top-k, chunk boundaries, embedding
+batch size, candidate multiplier, and prompt budget values. Chunk overlap must
+be smaller than chunk size. Top-k options must be comma-separated positive
+integers. `RAG_MAX_HOPS` must be `1` or `2`.
 `DUCKDB_MEMORY_LIMIT` must use an accepted byte-unit format.
 
 ## Operational Workflows
@@ -506,8 +527,10 @@ system requires ingestion before asking questions.
 
 ### Ollama unavailable
 
-Embedding or chat requests fail during their Ollama HTTP calls. There is no
-automatic retry or fallback model.
+Embedding and answer-generation requests fail during their Ollama HTTP calls.
+There is no automatic retry or fallback model. If optional query
+contextualization cannot produce an accepted query, retrieval continues with
+the original question.
 
 ### Unsupported or unreadable files
 
@@ -565,4 +588,6 @@ locking checks, per-user document isolation, and asynchronous query progress.
 | Chunk and retrieval storage | `src/duckdb_knowledge_base/store.py` |
 | Embedding query formatting | `src/duckdb_knowledge_base/embeddings.py` |
 | Retrieval and generation | `src/duckdb_knowledge_base/rag.py` |
+| Conversation persistence and orchestration | `src/duckdb_knowledge_base/conversation.py` |
+| Retrieval evaluation | `src/duckdb_knowledge_base/evaluation.py` |
 | Project dependencies | `pyproject.toml`, `uv.lock` |

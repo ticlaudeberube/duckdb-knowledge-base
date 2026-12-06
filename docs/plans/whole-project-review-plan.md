@@ -262,6 +262,11 @@ Severity levels:
 
 ## Review execution report
 
+The baseline and findings below are a historical snapshot from the whole-project
+review, before the later chat, query-contextualization, and second-hop work. The
+test count and feature-status statements in that snapshot should not be read as
+the current project status.
+
 ### Baseline
 
 Executed on macOS with Python 3.11.13, uv 0.8.18, Docker 29.2.1, and Docker
@@ -371,8 +376,8 @@ external Ollama instance was not configured in this review environment.
 
 ### Documentation consistency
 
-README, architecture, Compose, `.env.example`, CLI help, and source defaults are
-consistent on the current baseline:
+The documentation was revisited after the chat and retrieval features were
+implemented. Current behavior and defaults are:
 
 - Docker database path: `/data/rag.duckdb`
 - Docker ingestion path: `/data/ingestion`
@@ -380,6 +385,11 @@ consistent on the current baseline:
 - Direct ingestion default: `data/ingestion`
 - Current chat persists sessions and bounded history in DuckDB.
 - Default retrieval remains single-hop.
-- A feature-gated evidence-gap second-hop foundation is implemented and disabled
-  until measurements justify enabling it.
-- Query rewriting remains deferred.
+- Chat query contextualization is implemented as an opt-in stage; it runs only
+  for chat turns with history and is disabled by default.
+- Evidence-gap second-hop retrieval is a separate opt-in stage and is disabled
+  by default.
+- `evaluate-chat` and `evaluate-multi-hop` measure those stages separately.
+- The starter evaluation corpus is small; broader measurements and manual
+  answer/evidence review are still needed before enabling either stage by
+  default.

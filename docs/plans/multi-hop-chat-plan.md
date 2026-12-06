@@ -6,10 +6,11 @@ Add usable multi-turn chat to the existing DuckDB Knowledge Base without
 turning the application into an autonomous agent or overflowing the default
 4096-token Ollama context.
 
-The implementation has two bounded capabilities:
+The implementation has three bounded capabilities:
 
 1. maintain recent conversation context in DuckDB;
-2. optionally perform one additional retrieval pass for a clearly identified
+2. optionally contextualize a chat follow-up before its initial retrieval; and
+3. optionally perform one additional retrieval pass for a clearly identified
    evidence gap.
 
 The MVP does not include an arbitrary retrieval loop, tool calling,
@@ -18,9 +19,10 @@ streaming, summarization, or concurrent DuckDB writers.
 ## Current baseline
 
 - `ChunkStore` provides persistent chunks and hybrid vector/BM25 search.
-- `ask()` performs one embedding and one retrieval pass.
+- `ask()` performs one embedding and one retrieval pass by default and remains
+  stateless.
 - Streamlit loads active-session transcripts from `ConversationStore`; Ollama
-  retrieval remains single-hop.
+  retrieval remains single-hop by default.
 - Ollama is external to Docker and is reached through `OLLAMA_HOST_DOCKER`.
 - Default inference uses a 4096-token context and 512 output tokens.
 - The CLI and web app use the same Python package and DuckDB file.
@@ -37,13 +39,14 @@ disabled by default.
 - Every answer receives a bounded recent transcript.
 - Retrieved passages are the only evidence used for factual claims.
 - `ask()` remains stateless and backward compatible.
-- Final prompts stay within the configured context budget.
+- Retrieved evidence is reduced to an estimated prompt budget while preserving
+  the question and bounded recent history.
 - No unbounded or repeated retrieval loop is possible.
 - Ollama calls are mocked in deterministic unit tests.
 
 ## Lean rollout
 
-### Phase 1: persist chat sessions
+### Phase 1: persist chat sessions (implemented)
 
 Add a separate `ConversationStore` instead of extending `ChunkStore` with chat
 responsibilities.
@@ -63,7 +66,7 @@ Initial operations:
 Defer rename, delete, purge, archival, and pagination until real usage requires
 them.
 
-### Phase 2: conversation-aware RAG
+### Phase 2: conversation-aware RAG (implemented)
 
 Introduce these narrow components:
 
@@ -139,7 +142,7 @@ A rewrite must never be sent to the answer model as an instruction.
 The answer model still receives the original user question, history, and
 retrieved passages. Stateless `ask()` remains unchanged.
 
-### Phase 4: evaluate one optional second hop
+### Phase 4: feature-gated second hop (implemented; measurement ongoing)
 
 The feature-gated second-hop foundation is implemented independently of query
 rewriting. It is disabled by default and can be enabled only for measurement:
@@ -194,18 +197,18 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 
 CREATE TABLE IF NOT EXISTS chat_messages (
     id VARCHAR PRIMARY KEY,
-    session_id VARCHAR NOT NULL REFERENCES chat_sessions(id),
+    session_id VARCHAR NOT NULL,
     turn_index BIGINT NOT NULL,
     role VARCHAR NOT NULL,
     content VARCHAR NOT NULL,
     source_snapshot VARCHAR,
     created_at TIMESTAMP NOT NULL,
-    UNIQUE (session_id, turn_index)
+    UNIQUE (session_id, turn_index, role)
 );
 ```
 
-The implementation must create tables for existing databases during startup or
-provide an explicit migration step.
+The store creates these tables if absent. The schema does not declare a
+database-level foreign key from messages to sessions.
 
 Session deletion and rename remain deferred.
 
@@ -222,13 +225,20 @@ keyword_score
 combined_score
 ```
 
-Deduplicate merged rounds by `chunk_id`, retaining the highest rank/score.
-Final answers should expose:
+The implementation omits second-hop results whose chunk IDs already appeared
+in the initial results. It retains initial result order and appends unseen
+follow-up results; it does not globally rerank the merged list.
 
-- original question;
-- rewritten search query, if used;
-- optional second-hop query;
-- chunk IDs and sources used in final context.
+The `Answer` result exposes:
+
+- answer text;
+- unique source paths and chunk IDs for the retrieved results;
+- `rewritten_query` when the initial retrieval query differs from the original;
+- `follow_up_query` when a second-hop retrieval was accepted; and
+- the assembled context character count before prompt-level truncation.
+
+The original question remains the caller's input and is sent to answer
+generation; it is not duplicated as a field on `Answer`.
 
 Source attribution should include chunk provenance, not only a filename.
 
@@ -237,12 +247,14 @@ Source attribution should include chunk provenance, not only a filename.
 The 4K context is shared by system instructions, history, evidence, question,
 and output.
 
-Use a conservative token estimate and reserve output tokens. Context priority:
+Use a conservative token estimate and reserve output tokens. The current prompt builder preserves the fixed instructions, question, and
+history, then reduces retrieved evidence to the estimated remaining budget.
+History is bounded by turn-pair count, not character count; very long messages
+can exceed the model's actual context window. Context inclusion priority is:
 
-1. system instructions and current question;
-2. highest-ranked deduplicated passages;
-3. bounded recent conversation;
-4. diagnostics.
+1. system instructions, current question, and bounded recent conversation;
+2. highest-ranked retrieved passages within the estimated remaining budget;
+3. diagnostics stay outside the answer prompt.
 
 Initial defaults:
 
@@ -284,6 +296,16 @@ duckdb-knowledge-base chat --new
 ```
 
 Keep `ask` unchanged and stateless.
+
+Evaluation commands:
+
+```text
+duckdb-knowledge-base evaluate-chat
+duckdb-knowledge-base evaluate-multi-hop
+```
+
+`evaluate-chat` isolates initial-query contextualization. `evaluate-multi-hop`
+isolates the second-hop effect with query rewriting disabled.
 
 ## Configuration
 
@@ -360,13 +382,11 @@ check, not an unsupported-claim judge; inspect the emitted answers against
 their source passages. Unit tests cover malformed, duplicate, no-unseen-chunk,
 one-round, and context-budget stop behavior.
 
-Create a small local evaluation set covering:
+The starter local evaluation corpus covers standalone, pronoun-resolution,
+cross-source, and unanswerable cases. Expand and maintain the corpus to cover:
 
-- standalone follow-ups;
-- pronoun resolution;
 - entity carry-forward;
 - two-hop questions;
-- unanswerable questions;
 - contradictory passages;
 - multiple source documents.
 

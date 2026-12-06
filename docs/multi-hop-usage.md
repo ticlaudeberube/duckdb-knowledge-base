@@ -189,7 +189,8 @@ answer model to use only supplied retrieved passages for factual claims.
 - `chunk_ids`;
 - `rewritten_query`, when contextualized retrieval was used;
 - `follow_up_query`, when a follow-up was actually executed;
-- `context_chars`, for evaluation and context-budget inspection.
+- `context_chars`, the assembled context length before the answer generator's
+  prompt-level truncation.
 
 ## Context budgeting
 
@@ -208,7 +209,10 @@ It is an application guard intended to fail closed before a follow-up merge is
 added to the answer context.
 
 The answer model also receives Ollama's configured `OLLAMA_NUM_CTX` and
-`OLLAMA_NUM_PREDICT` options.
+`OLLAMA_NUM_PREDICT` options. The answer generator truncates retrieved evidence
+to the estimated remaining budget, but does not truncate the question or chat
+history. `RAG_HISTORY_TURNS` limits history by turn-pair count, not character
+count, so very long messages can still exceed the actual context window.
 
 ## Live evaluation
 
