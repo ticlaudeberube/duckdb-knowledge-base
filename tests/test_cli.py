@@ -32,3 +32,12 @@ def test_chat_evaluation_parser_accepts_corpus_path(tmp_path) -> None:
 
     assert args.command == "evaluate-chat"
     assert args.corpus == corpus
+
+
+def test_rebuild_parser_requires_explicit_confirmation() -> None:
+    parser = build_parser()
+
+    args = parser.parse_args(["rebuild"])
+
+    assert args.command == "rebuild"
+    assert args.yes is False

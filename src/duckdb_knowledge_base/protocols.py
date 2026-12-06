@@ -46,6 +46,12 @@ class ChunkWriter(Protocol):
 
     def create_vector_index(self) -> None: ...
 
+    def replace_folder(
+        self,
+        replacements: list[tuple[str, list[tuple[str, list[float]]]]],
+        retained_sources: set[str],
+    ) -> int: ...
+
 
 class DocumentExtractor(Protocol):
     def extract(self, filepath: Path) -> str: ...

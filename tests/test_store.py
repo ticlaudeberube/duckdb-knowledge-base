@@ -119,3 +119,62 @@ def test_chunk_store_adapters_expose_narrow_interfaces(tmp_path: Path) -> None:
 
         assert len(results) == 1
         assert results[0].source == "adapter.pdf"
+
+
+def test_chunk_store_rejects_changed_embedding_dimensions(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(
+        database_path,
+        embedding_dimensions=3,
+        memory_limit="1GB",
+        embedding_model="nomic-a",
+    ):
+        pass
+
+    try:
+        ChunkStore(
+            database_path,
+            embedding_dimensions=4,
+            memory_limit="1GB",
+            embedding_model="nomic-a",
+        )
+    except ValueError as error:
+        assert "3-dimensional" in str(error)
+    else:
+        raise AssertionError("Expected incompatible embedding dimensions to fail")
+
+
+def test_chunk_store_rejects_changed_embedding_model(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    with ChunkStore(
+        database_path,
+        embedding_dimensions=3,
+        memory_limit="1GB",
+        embedding_model="nomic-a",
+    ):
+        pass
+
+    try:
+        ChunkStore(
+            database_path,
+            embedding_dimensions=3,
+            memory_limit="1GB",
+            embedding_model="nomic-b",
+        )
+    except ValueError as error:
+        assert "nomic-a" in str(error)
+        assert "nomic-b" in str(error)
+    else:
+        raise AssertionError("Expected incompatible embedding model to fail")
+
+
+def test_chunk_store_rejects_directory_database_path(tmp_path: Path) -> None:
+    database_path = tmp_path / "rag.duckdb"
+    database_path.mkdir()
+
+    try:
+        ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB")
+    except ValueError as error:
+        assert "directory" in str(error)
+    else:
+        raise AssertionError("Expected a directory database path to fail")

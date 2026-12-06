@@ -39,6 +39,7 @@ def _read_stats(settings: Settings) -> tuple[int, int]:
         settings.embedding_dimensions,
         settings.memory_limit,
         settings.retrieval_candidate_multiplier,
+        settings.embedding_model,
     ) as store:
         return store.stats()
 
@@ -49,6 +50,7 @@ def _index_folder(settings: Settings) -> int:
         settings.embedding_dimensions,
         settings.memory_limit,
         settings.retrieval_candidate_multiplier,
+        settings.embedding_model,
     ) as store:
         return ingest_folder(settings.documents_path, settings, store)
 
@@ -89,6 +91,7 @@ def _answer_question(
             settings.embedding_dimensions,
             settings.memory_limit,
             settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
         ) as store,
         ConversationStore(settings.database_path) as conversations,
     ):

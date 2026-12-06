@@ -234,12 +234,122 @@ def ingest_folder(
     if document_extractor is None:
         document_extractor = RoutedDocumentExtractor()
     ollama_client = ollama.Client(host=settings.ollama_host)
+    files = list(iter_documents(folder))
+    failed_count = 0
+
+    supports_folder_replace = (
+        hasattr(store, "replace_folder")
+        and hasattr(settings, "embedding_model")
+        and hasattr(settings, "embedding_dimensions")
+    )
+    if supports_folder_replace:
+        staged_sources: dict[str, list[str]] = {}
+        failed_sources: set[str] = set()
+        empty_sources: set[str] = set()
+
+        for filepath in files:
+            LOGGER.info("Parsing %s", filepath)
+            source = str(filepath.resolve())
+            try:
+                markdown = document_extractor.extract(filepath)
+            except Exception as error:
+                failed_count += 1
+                failed_sources.add(source)
+                LOGGER.exception("Extraction failed for %s; retaining existing chunks", filepath)
+                LOGGER.debug("Extraction error details: %s", error)
+                continue
+            if not markdown.strip():
+                empty_sources.add(source)
+                LOGGER.warning("No text found; removing stale chunks for %s", filepath)
+                continue
+            chunks = [
+                chunk
+                for chunk in chunk_text(
+                    markdown,
+                    chunk_size=settings.chunk_size,
+                    overlap=settings.chunk_overlap,
+                )
+                if chunk.strip()
+            ]
+            if chunks:
+                staged_sources[source] = chunks
+            else:
+                empty_sources.add(source)
+
+        texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
+        if document_embedder is not None:
+            embeddings = document_embedder.embed_documents(texts)
+        else:
+            embeddings = []
+            for start in range(0, len(texts), settings.embedding_batch_size):
+                batch = texts[start : start + settings.embedding_batch_size]
+                batch_embeddings = ollama_client.embed(
+                    model=settings.embedding_model,
+                    input=[
+                        format_embedding_input(chunk, settings.embedding_model, "document")
+                        for chunk in batch
+                    ],
+                ).embeddings
+                if len(batch_embeddings) != len(batch):
+                    raise RuntimeError(
+                        f"Ollama returned {len(batch_embeddings)} embeddings "
+                        f"for {len(batch)} chunks"
+                    )
+                if any(
+                    len(embedding) != settings.embedding_dimensions
+                    for embedding in batch_embeddings
+                ):
+                    raise ValueError(
+                        f"Embedding model {settings.embedding_model!r} did not return "
+                        f"{settings.embedding_dimensions}-dimensional vectors"
+                    )
+                embeddings.extend(batch_embeddings)
+
+        if len(embeddings) != len(texts):
+            raise RuntimeError(
+                f"Embedding provider returned {len(embeddings)} embeddings for {len(texts)} chunks"
+            )
+
+        offset = 0
+        replacements: list[tuple[str, list[tuple[str, list[float]]]]] = []
+        for source, chunks in staged_sources.items():
+            source_embeddings = embeddings[offset : offset + len(chunks)]
+            replacements.append(
+                (
+                    source,
+                    list(
+                        zip(
+                            chunks,
+                            source_embeddings,
+                            strict=True,
+                        )
+                    ),
+                )
+            )
+            offset += len(chunks)
+        replacements.extend((source, []) for source in empty_sources)
+
+        retained_sources = set(staged_sources) | failed_sources
+        store.drop_vector_index()
+        try:
+            indexed = store.replace_folder(replacements, retained_sources)
+        finally:
+            try:
+                store.refresh_fts_index()
+            finally:
+                store.create_vector_index()
+        LOGGER.info(
+            "Indexed %d chunks from %s; %d files failed extraction",
+            indexed,
+            folder,
+            failed_count,
+        )
+        return indexed
+
     indexed = 0
     pending_sources: list[tuple[str, list[str]]] = []
     pending_chunk_count = 0
-    files = list(iter_documents(folder))
     retained_sources = {str(filepath.resolve()) for filepath in files}
-    failed_count = 0
 
     def flush_pending() -> None:
         nonlocal indexed, pending_chunk_count

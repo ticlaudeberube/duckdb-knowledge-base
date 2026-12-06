@@ -1,8 +1,10 @@
 import argparse
 import json
 import logging
+import shutil
 from collections.abc import Sequence
 from dataclasses import asdict, replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from duckdb_knowledge_base.config import Settings
@@ -47,6 +49,16 @@ def build_parser() -> argparse.ArgumentParser:
     chat_parser.add_argument("--new", action="store_true", help="Create a new chat session")
     chat_parser.add_argument("--top-k", type=int)
 
+    rebuild_parser = commands.add_parser(
+        "rebuild",
+        help="Back up and remove the current database for offline reindexing",
+    )
+    rebuild_parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Confirm database removal",
+    )
+
     evaluate_parser = commands.add_parser(
         "evaluate-multi-hop",
         help="Compare single-hop and feature-gated two-hop retrieval",
@@ -73,6 +85,25 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
 
+    if args.command == "rebuild":
+        if not args.yes:
+            raise ValueError("Database rebuild requires --yes")
+        database_path = settings.database_path
+        if database_path.exists():
+            if database_path.is_dir():
+                raise ValueError(
+                    f"Database path is a directory, not a DuckDB file: {database_path}"
+                )
+            timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+            backup_path = database_path.with_name(f"{database_path.name}.backup-{timestamp}")
+            shutil.move(str(database_path), str(backup_path))
+            wal_path = Path(f"{database_path}.wal")
+            if wal_path.exists():
+                shutil.move(str(wal_path), str(Path(f"{backup_path}.wal")))
+            print(f"Backed up existing database to {backup_path}")
+        print("Run `ingest` to create and populate the new database.")
+        return
+
     if args.command in {"evaluate-multi-hop", "evaluate-chat"}:
         cases = load_evaluation_cases(args.corpus)
 
@@ -89,6 +120,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             settings.embedding_dimensions,
             settings.memory_limit,
             settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
         ) as store:
             if args.command == "evaluate-multi-hop":
                 single_settings = replace(
@@ -198,6 +230,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         settings.embedding_dimensions,
         settings.memory_limit,
         settings.retrieval_candidate_multiplier,
+        settings.embedding_model,
     ) as store:
         with ConversationStore(settings.database_path) as conversations:
             if args.command == "chat":

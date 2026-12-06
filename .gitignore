@@ -11,7 +11,9 @@ wheels/
 .env
 
 # Local data
-rag.duckdb.wal
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
 data/*
 !data/ingestion/
 data/ingestion/**

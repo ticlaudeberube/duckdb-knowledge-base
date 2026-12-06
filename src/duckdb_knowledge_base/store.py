@@ -25,8 +25,14 @@ class ChunkStore:
         embedding_dimensions: int,
         memory_limit: str,
         retrieval_candidate_multiplier: int | None = None,
+        embedding_model: str | None = None,
     ) -> None:
         database_path.parent.mkdir(parents=True, exist_ok=True)
+        if database_path.exists() and database_path.is_dir():
+            raise ValueError(
+                f"Database path is a directory, not a DuckDB file: {database_path}. "
+                "Remove the directory and create an empty file or named volume."
+            )
         self._connection = duckdb.connect(str(database_path))
         self._embedding_dimensions = embedding_dimensions
         self._retrieval_candidate_multiplier = retrieval_candidate_multiplier or 1
@@ -49,7 +55,57 @@ class ChunkStore:
             );
             """
         )
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS rag_metadata (
+                key VARCHAR PRIMARY KEY,
+                value VARCHAR NOT NULL
+            );
+            """
+        )
+        self._validate_or_record_metadata(embedding_dimensions, embedding_model)
         self.create_vector_index()
+
+    def _validate_or_record_metadata(
+        self,
+        embedding_dimensions: int,
+        embedding_model: str | None,
+    ) -> None:
+        dimensions_row = self._connection.execute(
+            "SELECT value FROM rag_metadata WHERE key = 'embedding_dimensions'"
+        ).fetchone()
+        model_row = self._connection.execute(
+            "SELECT value FROM rag_metadata WHERE key = 'embedding_model'"
+        ).fetchone()
+
+        if dimensions_row is not None:
+            recorded_dimensions = int(dimensions_row[0])
+            if recorded_dimensions != embedding_dimensions:
+                self.close()
+                raise ValueError(
+                    "Existing DuckDB data uses "
+                    f"{recorded_dimensions}-dimensional embeddings, but this run expects "
+                    f"{embedding_dimensions}. Rebuild the database with an offline migration."
+                )
+        else:
+            self._connection.execute(
+                "INSERT INTO rag_metadata (key, value) VALUES ('embedding_dimensions', ?)",
+                [str(embedding_dimensions)],
+            )
+
+        if embedding_model:
+            if model_row is not None and model_row[0] != embedding_model:
+                self.close()
+                raise ValueError(
+                    f"Existing DuckDB data was indexed by embedding model {model_row[0]!r}, "
+                    f"but this run expects {embedding_model!r}. Rebuild the database "
+                    "with an offline migration."
+                )
+            if model_row is None:
+                self._connection.execute(
+                    "INSERT INTO rag_metadata (key, value) VALUES ('embedding_model', ?)",
+                    [embedding_model],
+                )
 
     def create_vector_index(self) -> None:
         self._connection.execute(
@@ -114,6 +170,41 @@ class ChunkStore:
         else:
             self._connection.execute("COMMIT;")
         return deleted
+
+    def replace_folder(
+        self,
+        replacements: list[tuple[str, list[tuple[str, list[float]]]]],
+        retained_sources: set[str],
+    ) -> int:
+        """Replace a complete folder snapshot in one transaction."""
+        rows = self._connection.execute("SELECT DISTINCT source FROM chunks").fetchall()
+        stale_sources = [str(row[0]) for row in rows if str(row[0]) not in retained_sources]
+        replacement_sources = [source for source, _chunks in replacements]
+
+        self._connection.execute("BEGIN TRANSACTION;")
+        try:
+            deleted = 0
+            for source in dict.fromkeys([*stale_sources, *replacement_sources]):
+                before = self._connection.execute(
+                    "SELECT COUNT(*) FROM chunks WHERE source = ?", [source]
+                ).fetchone()[0]
+                self._connection.execute("DELETE FROM chunks WHERE source = ?", [source])
+                deleted += int(before)
+            indexed = 0
+            for source, chunks in replacements:
+                if not chunks:
+                    continue
+                self._connection.executemany(
+                    "INSERT INTO chunks (source, content, embedding) VALUES (?, ?, ?)",
+                    [(source, content, embedding) for content, embedding in chunks],
+                )
+                indexed += len(chunks)
+        except BaseException:
+            self._connection.execute("ROLLBACK;")
+            raise
+        else:
+            self._connection.execute("COMMIT;")
+        return indexed
 
     def stats(self) -> tuple[int, int]:
         chunk_count, source_count = self._connection.execute(
@@ -244,3 +335,10 @@ class ChunkWriterAdapter:
 
     def create_vector_index(self) -> None:
         self._store.create_vector_index()
+
+    def replace_folder(
+        self,
+        replacements: list[tuple[str, list[tuple[str, list[float]]]]],
+        retained_sources: set[str],
+    ) -> int:
+        return self._store.replace_folder(replacements, retained_sources)

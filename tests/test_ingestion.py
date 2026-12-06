@@ -359,3 +359,47 @@ def test_failed_extraction_retains_existing_source(monkeypatch, tmp_path):
         )
         assert ingestion.ingest_folder(tmp_path, settings, store) == 0
         assert store.stats() == (1, 1)
+
+
+def test_staged_ingestion_preserves_existing_chunks_when_embedding_fails(tmp_path):
+    document = tmp_path / "document.txt"
+    document.write_text("Replacement text", encoding="utf-8")
+    database_path = tmp_path / "rag.duckdb"
+    source = str(document.resolve())
+
+    class FailingEmbedder:
+        def embed_documents(self, _texts):
+            raise RuntimeError("embedding unavailable")
+
+    class TextExtractor:
+        def extract(self, filepath):
+            return filepath.read_text(encoding="utf-8")
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+    )
+
+    with ChunkStore(
+        database_path,
+        embedding_dimensions=2,
+        memory_limit="1GB",
+        embedding_model="test",
+    ) as store:
+        with store.replace_source(source):
+            store.insert_chunks([(source, "Existing passage", [1.0, 0.0])])
+
+        with pytest.raises(RuntimeError, match="embedding unavailable"):
+            ingestion.ingest_folder(
+                tmp_path,
+                settings,
+                store,
+                document_embedder=FailingEmbedder(),
+                document_extractor=TextExtractor(),
+            )
+
+        assert store.stats() == (1, 1)

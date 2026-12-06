@@ -166,6 +166,21 @@ rebuilding the database with a matching schema and embeddings.
 See [Embedding and Retrieval Strategy](docs/embedding-strategy.md) for chunking,
 task-prefix, batching, hybrid retrieval, and reindexing details.
 
+The application fails clearly if it detects incompatible embedding metadata.
+For an offline rebuild, back up the current database and then reindex:
+
+```bash
+uv run duckdb-knowledge-base rebuild --yes
+uv run duckdb-knowledge-base ingest
+```
+
+With Docker, use the service form:
+
+```bash
+docker compose run --rm rag rebuild --yes
+docker compose run --rm rag ingest
+```
+
 ## Development
 
 ```bash

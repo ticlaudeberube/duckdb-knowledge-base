@@ -56,7 +56,7 @@ chat, conversation, contextualization, and second-hop work were added.
 
 1. **Finding ID:** F-006
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Full-folder ingestion replacement
 5. **Reproducible behavior or evidence:** Source replacement is transactional,
    but each source is committed independently. An interrupted embedding batch,
@@ -77,7 +77,7 @@ chat, conversation, contextualization, and second-hop work were added.
 
 1. **Finding ID:** F-007
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Schema and embedding migration
 5. **Reproducible behavior or evidence:** The chunk table and HNSW index are
    created with `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`.
@@ -97,7 +97,7 @@ chat, conversation, contextualization, and second-hop work were added.
 
 1. **Finding ID:** F-008
 2. **Severity:** Major
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** Local database privacy and `.gitignore`
 5. **Reproducible behavior or evidence:** Direct defaults create `rag.duckdb`,
    but `.gitignore` ignores only `rag.duckdb.wal`; the database file is not
