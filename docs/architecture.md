@@ -503,6 +503,24 @@ uv run duckdb-knowledge-base ingest
 uv run duckdb-knowledge-base ask "What are the key findings?"
 ```
 
+### Profile and compare evaluation runs
+
+```bash
+uv run duckdb-knowledge-base evaluate-multi-hop \
+  --corpus docs/evaluations/multi-hop-corpus.json \
+  --output benchmarks/baseline.json
+
+uv run duckdb-knowledge-base benchmark-diff \
+  benchmarks/baseline.json benchmarks/candidate.json
+```
+
+Evaluation reports carry stage-level telemetry: per-stage latencies
+(`query_embed_ms`, `vector_fts_ms`, `llm_generate_ms`), retrieval counters, the
+DuckDB allocator footprint, the database file size, and a snapshot of the models,
+chunking settings, and feature flags that produced the run. `benchmark-diff`
+compares two reports and prints a Markdown delta table for quality, latency, and
+memory metrics.
+
 Direct macOS runs require PyMuPDF, Apple's Vision framework, and Ollama. Docker
 installs Docling and its Linux CPU dependencies. Other direct local platforms
 can extract text-based PDFs with PyMuPDF; use Docker for image OCR.
@@ -595,4 +613,6 @@ locking checks, per-user document isolation, and asynchronous query progress.
 | Retrieval and generation | `src/duckdb_knowledge_base/rag.py` |
 | Conversation persistence and orchestration | `src/duckdb_knowledge_base/conversation.py` |
 | Retrieval evaluation | `src/duckdb_knowledge_base/evaluation.py` |
+| Stage telemetry and footprint capture | `src/duckdb_knowledge_base/telemetry.py` |
+| A/B report comparison | `src/duckdb_knowledge_base/benchmark_diff.py` |
 | Project dependencies | `pyproject.toml`, `uv.lock` |

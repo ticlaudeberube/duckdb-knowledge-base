@@ -24,7 +24,7 @@ the file's position in the documentation hierarchy, not the delivery order.
 - [Plan 02: Multi-turn chat and multi-hop RAG](./plans/02-multi-hop-chat-plan.md)
   — scoped design and staged implementation plan.
 - [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
-  — stage telemetry, benchmark comparison, and per-upgrade guardrails.
+  — stage telemetry, footprint capture, and the `benchmark-diff` reporter.
 - [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md) — incremental
   ingestion, batched embeddings, RRF, streaming, and diagnostics.
 - [Plan 05: Incremental SHA-256 ingestion](./plans/05-incremental-sha256-ingestion-plan.md)
@@ -39,3 +39,10 @@ the file's position in the documentation hierarchy, not the delivery order.
   — MCP tools and interactive source inspection.
 - [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
   — gated property-graph indexing and retrieval.
+- [Plan 11: Golden corpus and CI regression gate](./plans/11-golden-corpus-and-ci-regression-plan.md)
+  — deterministic golden corpus, retrieval-only evaluation, and an automated
+  regression gate.
+- [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
+  — heading, code-block, and table-aware splitting.
+- [Plan 13: Backup, doctor, and compaction CLI](./plans/13-backup-doctor-compaction-plan.md)
+  — safe snapshots, read-only diagnostics, and index compaction.

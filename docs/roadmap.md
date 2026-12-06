@@ -43,9 +43,6 @@ The following efficiency work remains:
 
 The following measurement work also remains:
 
-- stage-level telemetry for ingestion and retrieval, plus DuckDB memory and
-  database-file footprint capture;
-- a `benchmark-diff` command that compares two evaluation runs;
 - recorded per-upgrade latency and memory guardrails against the fixed corpus;
 - broaden the evaluation corpus with representative, source-verified questions;
 - manually review per-case answers and evidence for unsupported claims;
@@ -54,6 +51,14 @@ The following measurement work also remains:
 - evaluate any GraphRAG implementation against the existing hybrid and iterative
   multi-hop baselines before enabling it.
 
+The following measurement work is implemented:
+
+- stage-level telemetry for ingestion and retrieval, plus DuckDB memory and
+  database-file footprint capture;
+- a `benchmark-diff` command that compares two evaluation runs;
+- self-describing evaluation reports that embed the active feature flags and
+  models that produced them.
+
 Plans are numbered `NN-<name>-plan.md`. The number is the file's position in
 the documentation hierarchy, not the delivery order.
 
@@ -61,21 +66,30 @@ the documentation hierarchy, not the delivery order.
 
 - [Plan 01: Whole-project review](./plans/01-whole-project-review-plan.md)
 - [Plan 02: Multi-turn chat and multi-hop RAG](./plans/02-multi-hop-chat-plan.md)
+- [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
 
 **Pending work** (ordered by the roadmap phase each one first contributes to):
 
-- [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
 - [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md)
 - [Plan 05: Incremental SHA-256 ingestion and deletion sync](./plans/05-incremental-sha256-ingestion-plan.md)
 - [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md)
 - [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
+- [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
 - [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
+- [Plan 13: Backup, doctor, and compaction CLI](./plans/13-backup-doctor-compaction-plan.md)
 - [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
 - [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
+- [Plan 11: Golden corpus and CI regression gate](./plans/11-golden-corpus-and-ci-regression-plan.md)
 
 Plan 03 is delivered first among the pending plans even though it is numbered
 ahead of the rest of them: it supplies the telemetry, baseline artifacts, and
 comparison tooling that every other plan is measured against.
+
+The numbering is the file's position in the documentation hierarchy, not the
+delivery order. Plans 11 to 13 are numbered last but slot into the phases
+they serve: plan 12 refines the chunking strategy that plan 08 builds on,
+plan 13 supplies the `doctor` diagnostics that Phase 10 calls for, and plan 11
+turns the manual `benchmark-diff` workflow into an automated gate.
 
 For detailed review scope, see [plan 01](./plans/01-whole-project-review-plan.md).
 For multi-turn chat implementation details, see
@@ -84,6 +98,12 @@ For efficiency sequencing and implementation checks, see
 [plan 04](./plans/04-efficiency-plan.md).
 For the A/B comparison workflow and per-upgrade latency and memory guardrails,
 see [plan 03](./plans/03-profiling-and-benchmarking-plan.md).
+For the golden corpus and automated regression gate, see
+[plan 11](./plans/11-golden-corpus-and-ci-regression-plan.md).
+For structure-aware splitting, see
+[plan 12](./plans/12-structure-aware-chunker-plan.md).
+For backup, diagnostics, and compaction, see
+[plan 13](./plans/13-backup-doctor-compaction-plan.md).
 
 ## Phase 0: establish the baseline
 
@@ -229,6 +249,9 @@ measured latency and resource budget.
   require a safe rebuild when it changes, and preserve source/chunk provenance.
 - Compare both strategies on retrieval quality, answer grounding, and latency.
 - Follow [plan 08](./plans/08-parent-child-contextual-chunking-plan.md).
+- Apply the structure-aware splitting rules in
+  [plan 12](./plans/12-structure-aware-chunker-plan.md) when selecting
+  structural boundaries.
 - Confirm the database-size and query-embedding budgets, and keep the flat
   strategy when the parent-child strategy does not improve the corpus.
 
@@ -253,6 +276,9 @@ single-hop conversation flow does not regress groundedness or overflow context.
 - Add read-only `stats` and `doctor` diagnostics without initializing or
   rebuilding database indexes.
 - Document direct-host and Docker-host resolution consistently.
+- Follow [plan 13](./plans/13-backup-doctor-compaction-plan.md) for the
+  `doctor` command and the surrounding backup, restore, and compaction
+  operations.
 
 **Exit:** streaming is observable and testable, and operators can diagnose
 index and Ollama state without modifying the database.
@@ -329,6 +355,8 @@ benefit at acceptable cost. Otherwise keep GraphRAG disabled or defer it.
   changes.
 - Keep the Phase 1 baseline and benchmark artifacts current so later
   comparisons stay meaningful.
+- Follow [plan 11](./plans/11-golden-corpus-and-ci-regression-plan.md) to turn
+  the manual comparison workflow into an automated regression gate.
 
 **Exit:** user-facing behavior and operational expectations are documented and
 remain verifiable.

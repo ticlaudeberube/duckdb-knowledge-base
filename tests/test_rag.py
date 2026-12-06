@@ -13,6 +13,102 @@ from duckdb_knowledge_base.rag import (
 from duckdb_knowledge_base.store import ChunkSearchResult
 
 
+def test_ask_records_retrieval_telemetry_stages_and_counters():
+    class FakeEmbedder:
+        def embed_query(self, _text):
+            return [1.0, 0.0, 0.0]
+
+    class FakeRetriever:
+        def search_with_ids(self, _query, _embedding, _top_k):
+            return [
+                ChunkSearchResult(
+                    chunk_id=11,
+                    source="/docs/telemetry.pdf",
+                    content="Measured passage",
+                    score=0.9,
+                )
+            ]
+
+    class FakeGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            return "Measured answer"
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        multi_hop_enabled=False,
+        max_hops=1,
+        follow_up_max_chars=256,
+    )
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=FakeRetriever(),
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+    )
+
+    answer = pipeline.ask("Question")
+
+    assert answer.telemetry is not None
+    stage_ms = answer.telemetry["stage_ms"]
+    assert set(stage_ms) == {"query_embed_ms", "vector_fts_ms", "llm_generate_ms"}
+    assert all(value >= 0.0 for value in stage_ms.values())
+    counters = answer.telemetry["counters"]
+    assert counters["candidate_count"] == 1
+    assert counters["final_context_chars"] == answer.context_chars
+
+
+def test_ask_records_evidence_gap_stage_for_multi_hop_runs():
+    class FakeEmbedder:
+        def embed_query(self, _text):
+            return [1.0, 0.0, 0.0]
+
+    class FakeRetriever:
+        def search_with_ids(self, _query, _embedding, _top_k):
+            return [
+                ChunkSearchResult(
+                    chunk_id=1,
+                    source="/docs/first.pdf",
+                    content="Complete answer",
+                    score=0.9,
+                )
+            ]
+
+    class FakeDetector:
+        def detect(self, _question, _history, _evidence):
+            return EvidenceGap(True, "What else is in the evidence?")
+
+    class FakeGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            return "Complete answer"
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        multi_hop_enabled=True,
+        max_hops=2,
+        follow_up_max_chars=256,
+    )
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=FakeRetriever(),
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+        evidence_gap_detector=FakeDetector(),
+    )
+
+    answer = pipeline.ask("Question")
+
+    assert "evidence_gap_ms" in answer.telemetry["stage_ms"]
+    assert answer.telemetry["stage_ms"]["query_embed_ms"] >= 0.0
+
+
 def test_ask_returns_chunk_provenance(monkeypatch):
     class FakeClient:
         def embed(self, **_kwargs):

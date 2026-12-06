@@ -9,7 +9,10 @@ from duckdb_knowledge_base.evaluation import (
     EvaluationRun,
     calculate_metrics,
     compare_evaluations,
+    evaluation_case_results,
     load_evaluation_cases,
+    stage_totals,
+    telemetry_summary,
 )
 from duckdb_knowledge_base.rag import Answer
 
@@ -172,6 +175,82 @@ def test_metrics_match_source_basenames_and_count_executed_duplicate_queries() -
     assert metrics.rewrite_count == 1
     assert metrics.follow_up_count == 1
     assert metrics.duplicate_follow_up_count == 1
+
+
+def test_evaluation_case_results_include_per_case_telemetry() -> None:
+    cases = [
+        EvaluationCase(
+            id="one",
+            category="fact",
+            question="Question",
+            expected_sources=("source-a.pdf",),
+        )
+    ]
+    runs = [
+        EvaluationRun(
+            case_id="one",
+            answer=Answer(text="The answer", sources=["source-a.pdf"], context_chars=100),
+            latency_seconds=0.25,
+            context_chars=100,
+            context_limit_chars=200,
+            follow_up_executed=False,
+            telemetry={
+                "stage_ms": {"query_embed_ms": 5.0, "llm_generate_ms": 15.0},
+                "counters": {"candidate_count": 6},
+                "duckdb_memory_mb": {"TOTAL_MB": 64.0},
+                "db_file_mb": 2.0,
+            },
+        )
+    ]
+
+    [result] = evaluation_case_results(cases, runs)
+
+    assert result["telemetry"]["stage_ms"]["query_embed_ms"] == 5.0
+    assert result["telemetry"]["counters"]["candidate_count"] == 6
+
+
+def test_telemetry_summary_reports_percentiles_and_memory() -> None:
+    runs = [
+        EvaluationRun(
+            case_id=f"case-{index}",
+            answer=Answer(text="Answer", sources=["source-a.pdf"], context_chars=10),
+            latency_seconds=0.1,
+            context_chars=10,
+            context_limit_chars=100,
+            follow_up_executed=False,
+            telemetry={
+                "stage_ms": {
+                    "query_embed_ms": 10.0,
+                    "vector_fts_ms": 20.0,
+                    "llm_generate_ms": 100.0,
+                },
+                "counters": {},
+                "duckdb_memory_mb": {"TOTAL_MB": 64.0},
+                "db_file_mb": 3.0,
+            },
+        )
+        for index in range(3)
+    ]
+
+    summary = telemetry_summary(runs)
+
+    assert summary["p50_total_ms"] == 130.0
+    assert summary["p50_retrieval_ms"] == 30.0
+    assert summary["peak_duckdb_mb"] == 64.0
+    assert summary["db_file_mb"] == 3.0
+    assert summary["llm_generate_ms_mean"] == 100.0
+
+
+def test_stage_totals_separates_retrieval_from_answer_generation() -> None:
+    total, retrieval = stage_totals({"stage_ms": {"query_embed_ms": 10.0, "llm_generate_ms": 40.0}})
+
+    assert total == 50.0
+    assert retrieval == 10.0
+
+
+def test_stage_totals_tolerates_a_missing_telemetry_block() -> None:
+    assert stage_totals(None) == (0.0, 0.0)
+    assert stage_totals({"stage_ms": "not-a-dict"}) == (0.0, 0.0)
 
 
 def test_unanswerable_cases_do_not_skew_source_retrieval_metrics() -> None:

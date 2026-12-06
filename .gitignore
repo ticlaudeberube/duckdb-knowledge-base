@@ -18,6 +18,12 @@ data/*
 !data/ingestion/
 data/ingestion/**
 !data/ingestion/.gitkeep
+
+# Benchmark artifacts. The recorded baseline is tracked so later plans have a
+# reference point; ad-hoc candidate runs are local and ignored.
+benchmarks/*
+!benchmarks/baseline.json
+
 __pycache__/
 .ruff_cache/
 .pytest_cache/

@@ -11,6 +11,7 @@ from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.embeddings import format_embedding_input
 from duckdb_knowledge_base.protocols import ChunkWriter, DocumentEmbedder
 from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.telemetry import RunTelemetry
 
 LOGGER = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {
@@ -230,9 +231,11 @@ def ingest_folder(
     *,
     document_embedder: DocumentEmbedder | None = None,
     document_extractor: "object | None" = None,
+    telemetry: RunTelemetry | None = None,
 ) -> int:
     if document_extractor is None:
         document_extractor = RoutedDocumentExtractor()
+    telemetry = telemetry if telemetry is not None else RunTelemetry()
     ollama_client = ollama.Client(host=settings.ollama_host)
     files = list(iter_documents(folder))
     failed_count = 0
@@ -251,7 +254,8 @@ def ingest_folder(
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
             try:
-                markdown = document_extractor.extract(filepath)
+                with telemetry.measure("parse_ms"):
+                    markdown = document_extractor.extract(filepath)
             except Exception as error:
                 failed_count += 1
                 failed_sources.add(source)
@@ -262,48 +266,50 @@ def ingest_folder(
                 empty_sources.add(source)
                 LOGGER.warning("No text found; removing stale chunks for %s", filepath)
                 continue
-            chunks = [
-                chunk
-                for chunk in chunk_text(
-                    markdown,
-                    chunk_size=settings.chunk_size,
-                    overlap=settings.chunk_overlap,
-                )
-                if chunk.strip()
-            ]
+            with telemetry.measure("chunk_ms"):
+                chunks = [
+                    chunk
+                    for chunk in chunk_text(
+                        markdown,
+                        chunk_size=settings.chunk_size,
+                        overlap=settings.chunk_overlap,
+                    )
+                    if chunk.strip()
+                ]
             if chunks:
                 staged_sources[source] = chunks
             else:
                 empty_sources.add(source)
 
         texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
-        if document_embedder is not None:
-            embeddings = document_embedder.embed_documents(texts)
-        else:
-            embeddings = []
-            for start in range(0, len(texts), settings.embedding_batch_size):
-                batch = texts[start : start + settings.embedding_batch_size]
-                batch_embeddings = ollama_client.embed(
-                    model=settings.embedding_model,
-                    input=[
-                        format_embedding_input(chunk, settings.embedding_model, "document")
-                        for chunk in batch
-                    ],
-                ).embeddings
-                if len(batch_embeddings) != len(batch):
-                    raise RuntimeError(
-                        f"Ollama returned {len(batch_embeddings)} embeddings "
-                        f"for {len(batch)} chunks"
-                    )
-                if any(
-                    len(embedding) != settings.embedding_dimensions
-                    for embedding in batch_embeddings
-                ):
-                    raise ValueError(
-                        f"Embedding model {settings.embedding_model!r} did not return "
-                        f"{settings.embedding_dimensions}-dimensional vectors"
-                    )
-                embeddings.extend(batch_embeddings)
+        with telemetry.measure("embed_ms"):
+            if document_embedder is not None:
+                embeddings = document_embedder.embed_documents(texts)
+            else:
+                embeddings = []
+                for start in range(0, len(texts), settings.embedding_batch_size):
+                    batch = texts[start : start + settings.embedding_batch_size]
+                    batch_embeddings = ollama_client.embed(
+                        model=settings.embedding_model,
+                        input=[
+                            format_embedding_input(chunk, settings.embedding_model, "document")
+                            for chunk in batch
+                        ],
+                    ).embeddings
+                    if len(batch_embeddings) != len(batch):
+                        raise RuntimeError(
+                            f"Ollama returned {len(batch_embeddings)} embeddings "
+                            f"for {len(batch)} chunks"
+                        )
+                    if any(
+                        len(embedding) != settings.embedding_dimensions
+                        for embedding in batch_embeddings
+                    ):
+                        raise ValueError(
+                            f"Embedding model {settings.embedding_model!r} did not return "
+                            f"{settings.embedding_dimensions}-dimensional vectors"
+                        )
+                    embeddings.extend(batch_embeddings)
 
         if len(embeddings) != len(texts):
             raise RuntimeError(
@@ -332,12 +338,17 @@ def ingest_folder(
         retained_sources = set(staged_sources) | failed_sources
         store.drop_vector_index()
         try:
-            indexed = store.replace_folder(replacements, retained_sources)
+            with telemetry.measure("duckdb_write_ms"):
+                indexed = store.replace_folder(replacements, retained_sources)
         finally:
             try:
-                store.refresh_fts_index()
+                with telemetry.measure("duckdb_write_ms"):
+                    store.refresh_fts_index()
             finally:
-                store.create_vector_index()
+                with telemetry.measure("duckdb_write_ms"):
+                    store.create_vector_index()
+        telemetry.record_counter("chunk_count", indexed)
+        telemetry.record_counter("source_count", len(staged_sources))
         LOGGER.info(
             "Indexed %d chunks from %s; %d files failed extraction",
             indexed,
@@ -354,38 +365,39 @@ def ingest_folder(
     def flush_pending() -> None:
         nonlocal indexed, pending_chunk_count
         if pending_sources:
-            if document_embedder is None:
-                if hasattr(settings, "embedding_model") and hasattr(
-                    settings, "embedding_dimensions"
-                ):
-                    adapter = OllamaDocumentEmbedder(
-                        settings.ollama_host,
-                        settings.embedding_model,
-                        settings.embedding_dimensions,
-                        settings.embedding_batch_size,
-                    )
-                    indexed += _embed_and_store_sources(
-                        pending_sources,
-                        settings,
-                        ollama_client,
-                        store,
-                        adapter,
-                    )
+            with telemetry.measure("embed_ms"):
+                if document_embedder is None:
+                    if hasattr(settings, "embedding_model") and hasattr(
+                        settings, "embedding_dimensions"
+                    ):
+                        adapter = OllamaDocumentEmbedder(
+                            settings.ollama_host,
+                            settings.embedding_model,
+                            settings.embedding_dimensions,
+                            settings.embedding_batch_size,
+                        )
+                        indexed += _embed_and_store_sources(
+                            pending_sources,
+                            settings,
+                            ollama_client,
+                            store,
+                            adapter,
+                        )
+                    else:
+                        indexed += _embed_and_store_sources(
+                            pending_sources,
+                            settings,
+                            ollama_client,
+                            store,
+                        )
                 else:
                     indexed += _embed_and_store_sources(
                         pending_sources,
                         settings,
                         ollama_client,
                         store,
+                        document_embedder,
                     )
-            else:
-                indexed += _embed_and_store_sources(
-                    pending_sources,
-                    settings,
-                    ollama_client,
-                    store,
-                    document_embedder,
-                )
             pending_sources.clear()
             pending_chunk_count = 0
 
@@ -395,7 +407,8 @@ def ingest_folder(
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
             try:
-                markdown = document_extractor.extract(filepath)
+                with telemetry.measure("parse_ms"):
+                    markdown = document_extractor.extract(filepath)
             except Exception as error:
                 failed_count += 1
                 LOGGER.exception("Extraction failed for %s; retaining existing chunks", filepath)
@@ -406,15 +419,16 @@ def ingest_folder(
                 with store.replace_source(source):
                     pass
                 continue
-            chunks = [
-                chunk
-                for chunk in chunk_text(
-                    markdown,
-                    chunk_size=settings.chunk_size,
-                    overlap=settings.chunk_overlap,
-                )
-                if chunk.strip()
-            ]
+            with telemetry.measure("chunk_ms"):
+                chunks = [
+                    chunk
+                    for chunk in chunk_text(
+                        markdown,
+                        chunk_size=settings.chunk_size,
+                        overlap=settings.chunk_overlap,
+                    )
+                    if chunk.strip()
+                ]
 
             if (
                 pending_sources
@@ -423,25 +437,30 @@ def ingest_folder(
                 flush_pending()
             if len(chunks) >= settings.embedding_batch_size:
                 flush_pending()
-                indexed += _embed_and_store_sources(
-                    [(source, chunks)],
-                    settings,
-                    ollama_client,
-                    store,
-                    document_embedder,
-                )
+                with telemetry.measure("embed_ms"):
+                    indexed += _embed_and_store_sources(
+                        [(source, chunks)],
+                        settings,
+                        ollama_client,
+                        store,
+                        document_embedder,
+                    )
                 continue
             pending_sources.append((source, chunks))
             pending_chunk_count += len(chunks)
             if pending_chunk_count >= settings.embedding_batch_size:
                 flush_pending()
         flush_pending()
-        store.reconcile_sources(retained_sources)
+        with telemetry.measure("duckdb_write_ms"):
+            store.reconcile_sources(retained_sources)
     finally:
         try:
-            store.refresh_fts_index()
+            with telemetry.measure("duckdb_write_ms"):
+                store.refresh_fts_index()
         finally:
-            store.create_vector_index()
+            with telemetry.measure("duckdb_write_ms"):
+                store.create_vector_index()
+    telemetry.record_counter("chunk_count", indexed)
     LOGGER.info(
         "Indexed %d chunks from %s; %d files failed extraction",
         indexed,

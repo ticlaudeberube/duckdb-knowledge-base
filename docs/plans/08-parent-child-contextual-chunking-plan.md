@@ -1,5 +1,9 @@
 # Implementation Plan: Parent-Child & Contextual Header Chunking
 
+> **Related:** [Plan 12 (structure-aware chunker)](./12-structure-aware-chunker-plan.md)
+> defines how a single document is split at structural boundaries. That work
+> supplies the section and block metadata this plan attaches to child chunks.
+
 **Target Repository:** `duckdb-knowledge-base`  
 **Goal:** Achieve fine-grained vector/BM25 retrieval accuracy using small child chunks (300 chars) while feeding rich surrounding context (1,500-char parent sections + document/heading headers) to `qwen2.5:3b`.
 

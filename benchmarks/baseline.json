@@ -1,0 +1,874 @@
+{
+  "single_recall_at_k": 0.625,
+  "two_hop_recall_at_k": 0.625,
+  "single_mrr": 0.75,
+  "two_hop_mrr": 0.75,
+  "single_answer_term_rate": 0.375,
+  "two_hop_answer_term_rate": 0.3125,
+  "single_average_latency_seconds": 25.537797348198687,
+  "two_hop_average_latency_seconds": 59.23300725789482,
+  "latency_delta_seconds": 33.69520990969613,
+  "latency_change_percent": 131.9425064357511,
+  "duplicate_follow_up_count": 0,
+  "context_overflow_count": 0,
+  "two_hop_follow_up_count": 0,
+  "single_rewrite_count": 0,
+  "two_hop_rewrite_count": 0,
+  "command": "evaluate-multi-hop",
+  "config": {
+    "chat_model": "qwen2.5:3b",
+    "embedding_model": "nomic-embed-text",
+    "embedding_dimensions": 768,
+    "top_k": 6,
+    "chunk_size": 1000,
+    "chunk_overlap": 150,
+    "retrieval_candidate_multiplier": 4,
+    "context_length": 4096,
+    "max_output_tokens": 512,
+    "memory_limit": "4GB",
+    "feature_flags": {
+      "RAG_MULTI_HOP_ENABLED": false,
+      "RAG_REWRITE_ENABLED": false,
+      "RAG_MAX_HOPS": 2
+    },
+    "reserved_feature_flags": {
+      "RAG_GRAPH_ENABLED": false,
+      "RAG_RERANK_ENABLED": false,
+      "RAG_CACHE_ENABLED": false
+    }
+  },
+  "summary": {
+    "p50_total_ms": 24293.58,
+    "p95_total_ms": 29175.66,
+    "mean_total_ms": 25537.69,
+    "p50_retrieval_ms": 82.87,
+    "p95_retrieval_ms": 571.79,
+    "peak_duckdb_mb": 8.0,
+    "db_file_mb": 8.26,
+    "llm_generate_ms_mean": 25363.88,
+    "query_embed_ms_mean": 117.92,
+    "vector_fts_ms_mean": 55.89,
+    "single_p50_total_ms": 24293.58,
+    "two_hop_p50_total_ms": 58638.6
+  },
+  "single_hop_cases": [
+    {
+      "id": "duckdb-install-explicit",
+      "category": "standalone-question",
+      "question": "Does DuckDB require a traditional installation to run?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "installation",
+        "executable"
+      ],
+      "matched_answer_terms": [
+        "installation"
+      ],
+      "answer": "No, DuckDB does not require a traditional installation to run. The installation is a \"copy to\" installation, meaning no installers or libraries are needed. It can be downloaded and run directly.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 27.97020626498852,
+      "context_chars": 6450,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 825.93,
+          "vector_fts_ms": 61.36,
+          "llm_generate_ms": 27082.79
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6450
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-install-pronoun",
+      "category": "pronoun-resolution",
+      "question": "Does it need a traditional setup?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does the book describe running DuckDB?"
+        },
+        {
+          "role": "assistant",
+          "content": "It runs on major operating systems as an executable."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "installation",
+        "executable"
+      ],
+      "matched_answer_terms": [
+        "executable"
+      ],
+      "answer": "No, running DuckDB does not require a traditional setup. It runs as an executable on major operating systems without needing a traditional database setup.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 23.87875970697496,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 29.05,
+          "vector_fts_ms": 51.48,
+          "llm_generate_ms": 23798.12
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "bi-ticket-pronoun",
+      "category": "pronoun-resolution",
+      "question": "What did users still need to do to get answers?",
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "expected_sources": [
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "matched_answer_terms": [],
+      "answer": "Users still needed to ask questions to get answers. Early interactive BI dashboards allowed filtering results and drilling into basic details but did not include the ability to ask or post questions directly.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 27.16067483695224,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 28.76,
+          "vector_fts_ms": 67.6,
+          "llm_generate_ms": 27064.21
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "cross-source-synthesis",
+      "category": "multiple-sources",
+      "question": "Compare how DuckDB is started with how early BI users obtained answers.",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does DuckDB run, and what did early BI dashboards offer?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB can run as an executable; early BI dashboards supported filtering and drill-down."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "ticket"
+      ],
+      "matched_answer_terms": [],
+      "answer": "DuckDB was started with a focus on innovation and ease of use, aiming to create a new kind of data management system. Early BI dashboards, on the other hand, offered features like filtering and drill-down without necessarily prioritizing user-friendliness or innovation. DuckDB's early focus on making data accessible and accessible, even for users with limited database expertise, contrasts with how early BI systems may have been more focused on aggregating data from various sources for a holistic view, often without the need for raw data queries.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 29.936713752918877,
+      "context_chars": 6452,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 29.72,
+          "vector_fts_ms": 50.39,
+          "llm_generate_ms": 29856.5
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6452
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-keyword-install",
+      "category": "keyword-only",
+      "question": "What is DuckDB's executable behavior?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "installation"
+      ],
+      "matched_answer_terms": [
+        "executable",
+        "installation"
+      ],
+      "answer": "DuckDB's executable behavior involves being an embedded database that is not accessed over a network. It runs within another process, such as an application or notebook, and does not require a separate server installation. This embedded nature is maintained through tools like the command line interface (CLI) and various programming language interfaces (APIs).",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 24.29369628301356,
+      "context_chars": 6452,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 28.13,
+          "vector_fts_ms": 57.89,
+          "llm_generate_ms": 24207.56
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6452
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-semantic-portability",
+      "category": "semantic-only",
+      "question": "Can the database run without platform-specific setup steps?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "operating systems"
+      ],
+      "matched_answer_terms": [],
+      "answer": "MotherDuck enables hybrid query execution using a remotely hosted DuckDB, which means it doesn't require spinning up servers or configuring database instances. As a user, you just need to create a database, and the service takes care of the rest. This indicates that the database can run without platform-specific setup steps.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 23.197148943901993,
+      "context_chars": 6454,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 34.57,
+          "vector_fts_ms": 63.96,
+          "llm_generate_ms": 23098.52
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6454
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "bi-mixed-ticket-workflow",
+      "category": "mixed",
+      "question": "Why did self-service dashboards still require submitting a ticket for BI answers?",
+      "history": [],
+      "expected_sources": [
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "matched_answer_terms": [
+        "ticket"
+      ],
+      "answer": "There is no information provided in the given context about self-service dashboards requiring a ticket for BI answers. The context discusses Apache Superset as a tool for creating BI dashboards, but does not mention self-service dashboards or submitting tickets for BI answers.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 22.617929570027627,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 31.58,
+          "vector_fts_ms": 48.96,
+          "llm_generate_ms": 22537.29
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "cross-source-two-hop",
+      "category": "two-hop",
+      "question": "What execution and answer-request limitations are described in both sources?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How do DuckDB and traditional BI workflows differ?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB runs as an executable, while early BI workflows could require a request to the BI team."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "ticket"
+      ],
+      "matched_answer_terms": [
+        "executable"
+      ],
+      "answer": "In both DuckDB and traditional BI (Business Intelligence) workflows, there are limitations related to execution and answer-request capabilities. For DuckDB, the key limitation described is that it runs as an executable, which implies it may not rely on a central BI team for requests, potentially offering more direct and instantaneous access to data. In contrast, traditional BI workflows often require a request to the BI team, indicating a more controlled and potentially slower data retrieval process.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 28.034355251002125,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 28.66,
+          "vector_fts_ms": 54.21,
+          "llm_generate_ms": 27951.37
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "unanswerable-follow-up",
+      "category": "unanswerable",
+      "question": "What was their favorite pasta recipe?",
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "expected_sources": [],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [],
+      "matched_answer_terms": [],
+      "answer": "There is no information provided about their favorite pasta recipe. The context provided does not contain any details regarding a person's favorite pasta recipe.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 22.75069152400829,
+      "context_chars": 6453,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 24.86,
+          "vector_fts_ms": 47.19,
+          "llm_generate_ms": 22678.54
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6453
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    }
+  ],
+  "two_hop_cases": [
+    {
+      "id": "duckdb-install-explicit",
+      "category": "standalone-question",
+      "question": "Does DuckDB require a traditional installation to run?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "installation",
+        "executable"
+      ],
+      "matched_answer_terms": [
+        "installation"
+      ],
+      "answer": "No, DuckDB does not require a traditional installation to run. It is described as a \"copy to\" installation, meaning no installers or libraries are needed. The CLI consists of a single binary named duckdb, and you can simply copy the binary to your desired location and run it to start using DuckDB.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 56.67150882107671,
+      "context_chars": 6450,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 25.45,
+          "vector_fts_ms": 51.01,
+          "evidence_gap_ms": 28744.41,
+          "llm_generate_ms": 27850.5
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6450
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-install-pronoun",
+      "category": "pronoun-resolution",
+      "question": "Does it need a traditional setup?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does the book describe running DuckDB?"
+        },
+        {
+          "role": "assistant",
+          "content": "It runs on major operating systems as an executable."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "installation",
+        "executable"
+      ],
+      "matched_answer_terms": [
+        "executable"
+      ],
+      "answer": "No, running DuckDB does not require a traditional setup as it runs as an executable on major operating systems.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 56.21689033496659,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 56.14,
+          "vector_fts_ms": 66.03,
+          "evidence_gap_ms": 29632.5,
+          "llm_generate_ms": 26462.1
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "bi-ticket-pronoun",
+      "category": "pronoun-resolution",
+      "question": "What did users still need to do to get answers?",
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "expected_sources": [
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "matched_answer_terms": [],
+      "answer": "Early interactive BI dashboards did not provide a direct answer to the question of what users still needed to do to get answers. The context provided does not include information about what users needed to do to get answers from the dashboards. The context mainly discusses the features of early BI dashboards, such as the ability to filter results and drill into basic details. It does not mention any actions users needed to take to get answers.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 58.91793934907764,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 26.87,
+          "vector_fts_ms": 55.39,
+          "evidence_gap_ms": 28699.28,
+          "llm_generate_ms": 30136.26
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "cross-source-synthesis",
+      "category": "multiple-sources",
+      "question": "Compare how DuckDB is started with how early BI users obtained answers.",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does DuckDB run, and what did early BI dashboards offer?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB can run as an executable; early BI dashboards supported filtering and drill-down."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "ticket"
+      ],
+      "matched_answer_terms": [],
+      "answer": "DuckDB was started by a small team who took a \"daft plan\" to create a new kind of data management system, starting with a new architecture and quickly moving into development. Early BI dashboards, on the other hand, offered pre-made, ready-to-use answers to users' data queries, providing a ready-to-implement solution for aggregating and displaying data. Early BI users could filter and drill down into reports for more detailed insights without needing to create their own reports. In contrast, early BI dashboards likely served users who had more immediate needs or were perhaps more comfortable working with pre-built, integrated solutions rather than the manual database querying and setup required by DuckDB.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 66.62201312300749,
+      "context_chars": 6452,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 33.34,
+          "vector_fts_ms": 73.16,
+          "evidence_gap_ms": 31634.31,
+          "llm_generate_ms": 34881.06
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6452
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-keyword-install",
+      "category": "keyword-only",
+      "question": "What is DuckDB's executable behavior?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "installation"
+      ],
+      "matched_answer_terms": [
+        "executable"
+      ],
+      "answer": "DuckDB's executable behavior as an embedded database means it runs within another process, like an application or notebook, and is not accessed over a network. It supports various programming languages and operating systems, including Linux, Windows, and macOS, both for Intel/AMD and ARM architectures.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 56.409380640950985,
+      "context_chars": 6452,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 28.53,
+          "vector_fts_ms": 60.76,
+          "evidence_gap_ms": 29580.68,
+          "llm_generate_ms": 26739.29
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6452
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "duckdb-semantic-portability",
+      "category": "semantic-only",
+      "question": "Can the database run without platform-specific setup steps?",
+      "history": [],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "operating systems"
+      ],
+      "matched_answer_terms": [],
+      "answer": "MotherDuck is a serverless analytics platform that allows users to query and analyze data in cloud databases and storage without having to deal with spinning up servers, clusters, or configuring database instances. Serverless, in this context, means that users won't have to manage servers; instead, the service will handle the rest. This implies that the database can run without platform-specific setup steps, as the serverless platform handles the server management for the user.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 58.63872230798006,
+      "context_chars": 6454,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 28.66,
+          "vector_fts_ms": 55.72,
+          "evidence_gap_ms": 29105.48,
+          "llm_generate_ms": 29448.74
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6454
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "bi-mixed-ticket-workflow",
+      "category": "mixed",
+      "question": "Why did self-service dashboards still require submitting a ticket for BI answers?",
+      "history": [],
+      "expected_sources": [
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "matched_answer_terms": [
+        "ticket"
+      ],
+      "answer": "The provided context does not contain information about self-service dashboards requiring tickets for BI answers. The context discusses Apache Superset as a tool for creating and deploying business intelligence (BI) dashboards and mentions that interactive applications focus on ready-made reports with restricted interactivity, while BI dashboards aggregate data for a holistic overview. There is no mention of self-service dashboards or submitting tickets for BI answers.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 62.85377941792831,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 32.49,
+          "vector_fts_ms": 67.49,
+          "evidence_gap_ms": 33066.29,
+          "llm_generate_ms": 29687.38
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "cross-source-two-hop",
+      "category": "two-hop",
+      "question": "What execution and answer-request limitations are described in both sources?",
+      "history": [
+        {
+          "role": "user",
+          "content": "How do DuckDB and traditional BI workflows differ?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB runs as an executable, while early BI workflows could require a request to the BI team."
+        }
+      ],
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [
+        "executable",
+        "ticket"
+      ],
+      "matched_answer_terms": [
+        "executable"
+      ],
+      "answer": "DuckDB's execution is described as not requiring any request to a BI team, as it runs as an executable. In contrast, traditional BI workflows are mentioned to require a request to the BI team for each query execution, highlighting a difference in execution and answer-request limitations between DuckDB and traditional BI workflows.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 63.4059922050219,
+      "context_chars": 6455,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 54.62,
+          "vector_fts_ms": 50.83,
+          "evidence_gap_ms": 33783.22,
+          "llm_generate_ms": 29517.19
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6455
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    },
+    {
+      "id": "unanswerable-follow-up",
+      "category": "unanswerable",
+      "question": "What was their favorite pasta recipe?",
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "expected_sources": [],
+      "retrieved_sources": [
+        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+      ],
+      "expected_answer_terms": [],
+      "matched_answer_terms": [],
+      "answer": "There is no information provided about their favorite pasta recipe or any related preferences. The question cannot be answered based on the given context.",
+      "rewritten_query": null,
+      "follow_up_query": null,
+      "follow_up_executed": false,
+      "latency_seconds": 53.36083912104368,
+      "context_chars": 6453,
+      "context_limit_chars": 14336,
+      "telemetry": {
+        "stage_ms": {
+          "query_embed_ms": 27.0,
+          "vector_fts_ms": 49.41,
+          "evidence_gap_ms": 28141.4,
+          "llm_generate_ms": 25142.87
+        },
+        "counters": {
+          "candidate_count": 6,
+          "final_context_chars": 6453
+        },
+        "duckdb_memory_mb": {
+          "TOTAL_MB": 0
+        },
+        "db_file_mb": 0.0
+      }
+    }
+  ]
+}

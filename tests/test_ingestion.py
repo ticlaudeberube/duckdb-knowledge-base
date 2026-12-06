@@ -10,6 +10,7 @@ from docx import Document
 from duckdb_knowledge_base import ingestion
 from duckdb_knowledge_base.ingestion import _embed_and_store_sources, extract_image_text
 from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.telemetry import RunTelemetry
 
 
 def test_embed_and_store_sources_batches_chunks_across_files():
@@ -165,6 +166,61 @@ def test_ingest_folder_accepts_injected_document_extractor(monkeypatch, tmp_path
 
     assert indexed == 1
     assert len(store.rows) == 1
+
+
+def test_ingest_folder_records_stage_telemetry(tmp_path):
+    document = tmp_path / "document.txt"
+    document.write_text("Telemetry content", encoding="utf-8")
+
+    class FakeEmbedder:
+        def embed_documents(self, texts):
+            return [[0.1, 0.2] for _ in texts]
+
+    class FakeStore:
+        def __init__(self):
+            self.rows = []
+
+        def drop_vector_index(self):
+            pass
+
+        def refresh_fts_index(self):
+            pass
+
+        def create_vector_index(self):
+            pass
+
+        def reconcile_sources(self, _retained_sources):
+            return 0
+
+        @contextmanager
+        def replace_source(self, _source):
+            yield
+
+        def insert_chunks(self, rows):
+            self.rows.extend(rows)
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+    )
+    telemetry = RunTelemetry()
+
+    indexed = ingestion.ingest_folder(
+        tmp_path,
+        settings,
+        FakeStore(),
+        document_embedder=FakeEmbedder(),
+        document_extractor=ingestion.NativeDocumentExtractor(),
+        telemetry=telemetry,
+    )
+
+    assert indexed == 1
+    assert set(telemetry.stage_ms) >= {"parse_ms", "chunk_ms", "embed_ms"}
+    assert telemetry.counters["chunk_count"] == 1
 
 
 def test_extract_image_text_uses_native_ocr(monkeypatch, tmp_path):

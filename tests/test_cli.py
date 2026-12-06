@@ -41,3 +41,28 @@ def test_rebuild_parser_requires_explicit_confirmation() -> None:
 
     assert args.command == "rebuild"
     assert args.yes is False
+
+
+def test_evaluation_parsers_accept_an_output_path(tmp_path) -> None:
+    parser = build_parser()
+    output = tmp_path / "report.json"
+
+    multi_hop = parser.parse_args(
+        ["evaluate-multi-hop", "--corpus", "corpus.json", "--output", str(output)]
+    )
+    chat = parser.parse_args(["evaluate-chat", "--output", str(output)])
+
+    assert multi_hop.output == output
+    assert chat.output == output
+
+
+def test_benchmark_diff_parser_accepts_two_report_paths(tmp_path) -> None:
+    parser = build_parser()
+    baseline = tmp_path / "baseline.json"
+    candidate = tmp_path / "candidate.json"
+
+    args = parser.parse_args(["benchmark-diff", str(baseline), str(candidate)])
+
+    assert args.command == "benchmark-diff"
+    assert args.baseline == baseline
+    assert args.candidate == candidate

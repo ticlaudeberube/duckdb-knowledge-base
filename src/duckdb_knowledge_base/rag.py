@@ -1,6 +1,7 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ChatService, ConversationStore
@@ -19,7 +20,8 @@ from duckdb_knowledge_base.providers import (
     OllamaQueryEmbedder,
     OllamaQueryRewriter,
 )
-from duckdb_knowledge_base.store import ChunkRetrieverAdapter, ChunkStore
+from duckdb_knowledge_base.store import ChunkRetrieverAdapter, ChunkSearchResult, ChunkStore
+from duckdb_knowledge_base.telemetry import RunTelemetry
 
 __all__ = [
     "Answer",
@@ -35,6 +37,13 @@ __all__ = [
 ]
 
 
+def _assemble_context(results: Sequence[ChunkSearchResult]) -> str:
+    """Join retrieved passages into the prompt context block."""
+    return "\n\n---\n\n".join(
+        f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}" for result in results
+    )
+
+
 @dataclass(frozen=True)
 class Answer:
     text: str
@@ -43,6 +52,7 @@ class Answer:
     follow_up_query: str | None = None
     context_chars: int | None = None
     rewritten_query: str | None = None
+    telemetry: dict[str, Any] | None = None
 
 
 class RAGPipeline:
@@ -75,6 +85,8 @@ class RAGPipeline:
         if top_k < 1:
             raise ValueError("top_k must be positive")
 
+        telemetry = RunTelemetry()
+
         retrieval_query = question
         if (
             getattr(self._settings, "rewrite_enabled", False)
@@ -96,19 +108,20 @@ class RAGPipeline:
             ):
                 retrieval_query = candidate
 
-        query_embedding = self._query_embedder.embed_query(retrieval_query)
-        results = self._retriever.search_with_ids(retrieval_query, query_embedding, top_k)
+        with telemetry.measure("query_embed_ms"):
+            query_embedding = self._query_embedder.embed_query(retrieval_query)
+        with telemetry.measure("vector_fts_ms"):
+            results = self._retriever.search_with_ids(retrieval_query, query_embedding, top_k)
+        telemetry.record_counter("candidate_count", len(results))
         follow_up_query = None
         if (
             getattr(self._settings, "multi_hop_enabled", False)
             and getattr(self._settings, "max_hops", 1) >= 2
             and self._evidence_gap_detector is not None
         ):
-            initial_context = "\n\n---\n\n".join(
-                f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
-                for result in results
-            )
-            gap = self._evidence_gap_detector.detect(question, history, initial_context)
+            initial_context = _assemble_context(results)
+            with telemetry.measure("evidence_gap_ms"):
+                gap = self._evidence_gap_detector.detect(question, history, initial_context)
             if (
                 gap is not None
                 and gap.needs_second_hop
@@ -125,12 +138,14 @@ class RAGPipeline:
                     and normalized_candidate
                     not in {normalized_question, normalized_retrieval_query}
                 ):
-                    follow_up_embedding = self._query_embedder.embed_query(candidate)
-                    follow_up_results = self._retriever.search_with_ids(
-                        candidate,
-                        follow_up_embedding,
-                        top_k,
-                    )
+                    with telemetry.measure("query_embed_ms"):
+                        follow_up_embedding = self._query_embedder.embed_query(candidate)
+                    with telemetry.measure("vector_fts_ms"):
+                        follow_up_results = self._retriever.search_with_ids(
+                            candidate,
+                            follow_up_embedding,
+                            top_k,
+                        )
                     first_chunk_ids = {result.chunk_id for result in results}
                     unseen_results = [
                         result
@@ -142,10 +157,7 @@ class RAGPipeline:
                             result.chunk_id: result for result in [*results, *unseen_results]
                         }
                         merged_results = list(merged_by_id.values())
-                        merged_context = "\n\n---\n\n".join(
-                            f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
-                            for result in merged_results
-                        )
+                        merged_context = _assemble_context(merged_results)
                         prompt_budget_chars = max(
                             self._settings.prompt_min_chars,
                             (self._settings.context_length - self._settings.max_output_tokens)
@@ -154,17 +166,16 @@ class RAGPipeline:
                         if len(merged_context) <= prompt_budget_chars:
                             results = merged_results
                             follow_up_query = candidate
-        context = "\n\n---\n\n".join(
-            f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
-            for result in results
-        )
-        text = self._answer_generator.generate_answer(
-            question,
-            context,
-            self._settings.context_length,
-            self._settings.max_output_tokens,
-            history,
-        )
+        context = _assemble_context(results)
+        telemetry.record_counter("final_context_chars", len(context))
+        with telemetry.measure("llm_generate_ms"):
+            text = self._answer_generator.generate_answer(
+                question,
+                context,
+                self._settings.context_length,
+                self._settings.max_output_tokens,
+                history,
+            )
         return Answer(
             text=text,
             sources=list(dict.fromkeys(result.source for result in results)),
@@ -172,6 +183,7 @@ class RAGPipeline:
             follow_up_query=follow_up_query,
             context_chars=len(context),
             rewritten_query=retrieval_query if retrieval_query != question else None,
+            telemetry=telemetry.to_dict(),
         )
 
 

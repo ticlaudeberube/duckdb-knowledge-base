@@ -7,20 +7,24 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
+from duckdb_knowledge_base.benchmark_diff import format_diff_markdown
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.database import open_database
 from duckdb_knowledge_base.evaluation import (
+    EvaluationRun,
     calculate_metrics,
     compare_evaluations,
     evaluation_case_results,
     latency_comparison,
     load_evaluation_cases,
     run_evaluation,
+    telemetry_summary,
 )
 from duckdb_knowledge_base.ingestion import ingest_folder
 from duckdb_knowledge_base.rag import ask_chat, create_rag_pipeline
 from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.telemetry import RunTelemetry, config_snapshot
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -69,6 +73,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("docs/evaluations/multi-hop-corpus.json"),
     )
+    evaluate_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Write the JSON report to this file instead of stdout",
+    )
     evaluate_chat_parser = commands.add_parser(
         "evaluate-chat",
         help="Compare raw and conversation-contextualized chat retrieval",
@@ -78,12 +87,44 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("docs/evaluations/multi-hop-corpus.json"),
     )
+    evaluate_chat_parser.add_argument(
+        "--output",
+        type=Path,
+        help="Write the JSON report to this file instead of stdout",
+    )
+    benchmark_parser = commands.add_parser(
+        "benchmark-diff",
+        help="Compare two evaluation reports and print a Markdown delta table",
+    )
+    benchmark_parser.add_argument("baseline", type=Path, help="Baseline evaluation JSON report")
+    benchmark_parser.add_argument("candidate", type=Path, help="Candidate evaluation JSON report")
     return parser
+
+
+def _telemetry_for(runs: list[EvaluationRun]) -> RunTelemetry:
+    """Rebuild a telemetry collector from the per-case telemetry of a run set."""
+    return RunTelemetry.from_blocks(run.telemetry for run in runs)
+
+
+def _write_report(report: dict[str, object], output: Path | None) -> None:
+    """Print an evaluation report, or write it to ``output`` when requested."""
+    payload = json.dumps(report, indent=2)
+    if output is None:
+        print(payload)
+        return
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(payload + "\n", encoding="utf-8")
+    print(f"Wrote evaluation report to {output}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = build_parser().parse_args(argv)
+
+    if args.command == "benchmark-diff":
+        print(format_diff_markdown(str(args.baseline), str(args.candidate)))
+        return
+
     settings = Settings.from_env()
 
     if args.command == "rebuild":
@@ -152,6 +193,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     lambda case: two_hop_pipeline.ask(case.question, history=case.history),
                     context_limit_chars=context_limit,
                 )
+                evaluated_runs = [single_runs, two_hop_runs]
             else:
                 if not any(case.history for case in cases):
                     raise ValueError(
@@ -187,50 +229,70 @@ def main(argv: Sequence[str] | None = None) -> None:
                     ),
                     context_limit_chars=context_limit,
                 )
+                evaluated_runs = [baseline_runs, contextualized_runs]
+
+            run_telemetry = RunTelemetry()
+            run_telemetry.capture_duckdb_stats(connection, str(settings.database_path))
+            for runs in evaluated_runs:
+                run_telemetry.merge(_telemetry_for(runs))
+            duckdb_stats = run_telemetry.to_dict()
 
         if args.command == "evaluate-chat":
             baseline_metrics = calculate_metrics(cases, baseline_runs)
             contextualized_metrics = calculate_metrics(cases, contextualized_runs)
-            print(
-                json.dumps(
-                    {
-                        "comparison": {
-                            "recall_at_k_delta": (
-                                contextualized_metrics.recall_at_k - baseline_metrics.recall_at_k
-                            ),
-                            "mrr_delta": (
-                                contextualized_metrics.reciprocal_rank
-                                - baseline_metrics.reciprocal_rank
-                            ),
-                            "answer_term_rate_delta": (
-                                contextualized_metrics.expected_answer_term_rate
-                                - baseline_metrics.expected_answer_term_rate
-                            ),
-                            "latency": latency_comparison(
-                                baseline_metrics,
-                                contextualized_metrics,
-                            ),
-                        },
-                        "baseline": {
-                            "metrics": asdict(baseline_metrics),
-                            "cases": evaluation_case_results(cases, baseline_runs),
-                        },
-                        "contextualized": {
-                            "metrics": asdict(contextualized_metrics),
-                            "cases": evaluation_case_results(cases, contextualized_runs),
-                        },
-                    },
-                    indent=2,
-                )
-            )
+            report: dict[str, object] = {
+                "command": "evaluate-chat",
+                "config": config_snapshot(settings),
+                "summary": {
+                    **telemetry_summary(baseline_runs),
+                    "peak_duckdb_mb": duckdb_stats["duckdb_memory_mb"]["TOTAL_MB"],
+                    "db_file_mb": duckdb_stats["db_file_mb"],
+                },
+                "comparison": {
+                    "recall_at_k_delta": (
+                        contextualized_metrics.recall_at_k - baseline_metrics.recall_at_k
+                    ),
+                    "mrr_delta": (
+                        contextualized_metrics.reciprocal_rank - baseline_metrics.reciprocal_rank
+                    ),
+                    "answer_term_rate_delta": (
+                        contextualized_metrics.expected_answer_term_rate
+                        - baseline_metrics.expected_answer_term_rate
+                    ),
+                    "latency": latency_comparison(
+                        baseline_metrics,
+                        contextualized_metrics,
+                    ),
+                },
+                "baseline": {
+                    "metrics": asdict(baseline_metrics),
+                    "telemetry": telemetry_summary(baseline_runs),
+                    "cases": evaluation_case_results(cases, baseline_runs),
+                },
+                "contextualized": {
+                    "metrics": asdict(contextualized_metrics),
+                    "telemetry": telemetry_summary(contextualized_runs),
+                    "cases": evaluation_case_results(cases, contextualized_runs),
+                },
+            }
+            _write_report(report, args.output)
             return
 
         single_metrics = calculate_metrics(cases, single_runs)
         two_hop_metrics = calculate_metrics(cases, two_hop_runs)
         comparison: dict[str, object] = compare_evaluations(single_metrics, two_hop_metrics)
+        comparison["command"] = "evaluate-multi-hop"
+        comparison["config"] = config_snapshot(settings)
+        comparison["summary"] = {
+            **telemetry_summary(single_runs),
+            "single_p50_total_ms": telemetry_summary(single_runs)["p50_total_ms"],
+            "two_hop_p50_total_ms": telemetry_summary(two_hop_runs)["p50_total_ms"],
+            "peak_duckdb_mb": duckdb_stats["duckdb_memory_mb"]["TOTAL_MB"],
+            "db_file_mb": duckdb_stats["db_file_mb"],
+        }
         comparison["single_hop_cases"] = evaluation_case_results(cases, single_runs)
         comparison["two_hop_cases"] = evaluation_case_results(cases, two_hop_runs)
-        print(json.dumps(comparison, indent=2))
+        _write_report(comparison, args.output)
         return
 
     with (

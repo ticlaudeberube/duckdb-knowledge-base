@@ -7,6 +7,7 @@ from pathlib import Path
 from time import perf_counter
 
 from duckdb_knowledge_base.rag import Answer
+from duckdb_knowledge_base.telemetry import percentile
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class EvaluationRun:
     context_chars: int
     context_limit_chars: int
     follow_up_executed: bool
+    telemetry: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -244,9 +246,64 @@ def evaluation_case_results(
                 "latency_seconds": run.latency_seconds,
                 "context_chars": run.context_chars,
                 "context_limit_chars": run.context_limit_chars,
+                "telemetry": run.telemetry or run.answer.telemetry or {},
             }
         )
     return results
+
+
+def stage_totals(telemetry: dict[str, object] | None) -> tuple[float, float]:
+    """Return ``(total_ms, retrieval_ms)`` for one telemetry block.
+
+    ``retrieval_ms`` excludes answer generation so that retrieval-side latency
+    can be compared independently of the local chat model.
+    """
+    if not isinstance(telemetry, dict):
+        return 0.0, 0.0
+    stage_ms = telemetry.get("stage_ms")
+    if not isinstance(stage_ms, dict):
+        return 0.0, 0.0
+    total = sum(float(value) for value in stage_ms.values())
+    llm = float(stage_ms.get("llm_generate_ms", 0.0))
+    return round(total, 2), round(max(0.0, total - llm), 2)
+
+
+def telemetry_summary(runs: list[EvaluationRun]) -> dict[str, float]:
+    """Aggregate stage timings, counters, and memory footprint for one run set."""
+    totals: list[float] = []
+    retrievals: list[float] = []
+    stage_totals_by_stage: dict[str, list[float]] = {}
+    memory_mb = 0.0
+    db_file_mb = 0.0
+
+    for run in runs:
+        total, retrieval = stage_totals(run.telemetry or run.answer.telemetry)
+        totals.append(total)
+        retrievals.append(retrieval)
+        telemetry = run.telemetry or run.answer.telemetry
+        if not isinstance(telemetry, dict):
+            continue
+        stage_ms = telemetry.get("stage_ms")
+        if isinstance(stage_ms, dict):
+            for stage, value in stage_ms.items():
+                stage_totals_by_stage.setdefault(str(stage), []).append(float(value))
+        duckdb_memory = telemetry.get("duckdb_memory_mb")
+        if isinstance(duckdb_memory, dict):
+            memory_mb = max(memory_mb, float(duckdb_memory.get("TOTAL_MB", 0.0)))
+        db_file_mb = max(db_file_mb, float(telemetry.get("db_file_mb", 0.0)))
+
+    summary: dict[str, float] = {
+        "p50_total_ms": percentile(totals, 50),
+        "p95_total_ms": percentile(totals, 95),
+        "mean_total_ms": round(statistics.fmean(totals), 2) if totals else 0.0,
+        "p50_retrieval_ms": percentile(retrievals, 50),
+        "p95_retrieval_ms": percentile(retrievals, 95),
+        "peak_duckdb_mb": round(memory_mb, 2),
+        "db_file_mb": round(db_file_mb, 2),
+    }
+    for stage, values in sorted(stage_totals_by_stage.items()):
+        summary[f"{stage}_mean"] = round(statistics.fmean(values), 2)
+    return summary
 
 
 def compare_evaluations(

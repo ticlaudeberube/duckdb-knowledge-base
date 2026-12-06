@@ -95,14 +95,16 @@ Run the feature-gated multi-hop evaluation against a corpus:
 
 ```bash
 uv run duckdb-knowledge-base evaluate-multi-hop \
-  --corpus docs/evaluations/multi-hop-corpus.json
+  --corpus docs/evaluations/multi-hop-corpus.json \
+  --output benchmarks/baseline.json
 ```
 
 Compare raw-question and history-contextualized retrieval separately:
 
 ```bash
 uv run duckdb-knowledge-base evaluate-chat \
-  --corpus docs/evaluations/multi-hop-corpus.json
+  --corpus docs/evaluations/multi-hop-corpus.json \
+  --output benchmarks/chat-baseline.json
 ```
 
 `evaluate-multi-hop` compares single-hop and two-hop runs with rewriting
@@ -110,6 +112,25 @@ disabled.
 `evaluate-chat` compares raw and history-contextualized queries with multi-hop
 disabled. Both use the same DuckDB index and report summary metrics, latency
 deltas, and per-case answers and retrieval diagnostics.
+
+### Profiling and A/B benchmarking
+
+Both evaluation commands emit stage-level telemetry: per-stage latencies
+(`query_embed_ms`, `vector_fts_ms`, `llm_generate_ms`), retrieval counters, the
+DuckDB allocator footprint, the database file size, and the active
+configuration. Each report is self-describing, so it records the models, top-K,
+chunking settings, and feature flags that produced it.
+
+Compare two reports with one command:
+
+```bash
+uv run duckdb-knowledge-base benchmark-diff \
+  benchmarks/baseline.json benchmarks/candidate.json
+```
+
+It prints a Markdown delta table for quality, latency, and memory metrics.
+Enable one optional feature at a time and diff each run against the baseline so
+latency and memory shifts stay attributable to a single change.
 
 The same conversation history is available in the Streamlit interface. Sessions
 are stored in the configured DuckDB database and recent complete turn pairs are

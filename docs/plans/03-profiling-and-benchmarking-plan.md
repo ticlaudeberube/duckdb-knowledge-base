@@ -284,3 +284,68 @@ uv run duckdb-knowledge-base benchmark-diff benchmarks/baseline.json benchmarks/
 > **Dependency note:** `benchmark-diff` compares two evaluation reports, so
 > Milestone 2 must land first. The `duckdb_memory()` system table and the
 > `vss` extension are verified working on DuckDB 2.0.1 (the pinned version).
+
+---
+
+## 6. Implementation Status
+
+All three milestones are implemented.
+
+### Milestone 1 — telemetry collector
+
+`src/duckdb_knowledge_base/telemetry.py` provides `RunTelemetry`, a thread-safe
+collector with a `measure(stage)` context manager, a `record_counter()` helper,
+`capture_duckdb_stats()` for the `duckdb_memory()` breakdown and database file
+size, and `merge()` for combining collectors. `to_dict()` derives `TOTAL_MB`
+during serialization so repeated captures cannot double-count the total.
+`percentile()` uses linear interpolation, and `config_snapshot()` records the
+models, chunking settings, and feature flags of a run.
+
+### Milestone 2 — instrumentation
+
+- **Retrieval** (`rag.py`): `query_embed_ms`, `vector_fts_ms`, `evidence_gap_ms`,
+  and `llm_generate_ms` are timed around the existing `RAGPipeline.ask()`
+  boundaries. `candidate_count` and `final_context_chars` are recorded as
+  counters. Context assembly moved into `_assemble_context()` so the counter
+  does not duplicate the join logic.
+- **Ingestion** (`ingestion.py`): `parse_ms`, `chunk_ms`, `embed_ms`, and
+  `duckdb_write_ms` are timed in both the staged-replacement path and the
+  legacy fallback path. `ingest_folder()` accepts an optional `RunTelemetry`.
+- **Evaluation** (`evaluation.py`, `cli.py`): each case carries a `telemetry`
+  block. Reports carry a `summary` block with `p50_total_ms`, `p95_total_ms`,
+  `mean_total_ms`, `p50_retrieval_ms`, `p95_retrieval_ms`, `peak_duckdb_mb`, and
+  `db_file_mb`, plus a `config` snapshot. `evaluate-multi-hop` and
+  `evaluate-chat` accept `--output` so reports are written directly to a file
+  instead of relying on shell redirection.
+
+### Milestone 3 — `benchmark-diff`
+
+`src/duckdb_knowledge_base/benchmark_diff.py` reduces both report shapes (the
+flat `single_hop_cases` / `two_hop_cases` list and the nested `baseline` /
+`contextualized` sections) to a flat case list, then prints a Markdown delta
+table for quality, latency, and memory metrics. The command is registered in
+`build_parser()` in `src/duckdb_knowledge_base/cli.py`.
+
+> **Note:** The evaluation JSON has no per-case `score` field, so `mean_score`
+> reports `0.0` until one is added. Prefer the existing `recall_at_k` and
+> `reciprocal_rank` metrics, which are read from the report's `metrics` block.
+
+---
+
+## 7. Deviations From the Plan
+
+- **`percentile()` uses linear interpolation** rather than nearest-rank
+  indexing, so the reported median of an even-sized sample is the midpoint of
+  the two central values.
+- **`TOTAL_MB` is derived in `to_dict()`** instead of being stored inside
+  `duckdb_memory_mb`. Storing it would have made the next capture sum the
+  total twice and drift.
+- **Stage names `rewrite_ms` and `evidence_gap_ms` were added.** Query rewriting
+  and evidence-gap detection are existing optional stages, and leaving them
+  unmeasured would have hidden their latency inside the total.
+- **`benchmark-diff` also reports `recall_at_k` and `reciprocal_rank`**, which
+  are the quality metrics the roadmap guardrails actually reference.
+- **`RAG_GRAPH_ENABLED`, `RAG_RERANK_ENABLED`, and `RAG_CACHE_ENABLED` are not
+  added to `Settings` yet.** They belong to later plans (10, 07, and 06). The
+  config snapshot lists them under `reserved_feature_flags` as disabled so a
+  reader can tell they were not silently ignored.
