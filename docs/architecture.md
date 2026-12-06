@@ -264,13 +264,14 @@ supported document. It is not an incremental document watcher.
 
 ### Parsing and chunking
 
-Docker ingestion converts each supported source file with Docling and exports
-the result to Markdown. Direct macOS ingestion extracts PDF text with PyMuPDF
-and uses Apple Vision OCR for images and scanned PDF pages. `chunk_text()`
-divides the extracted text into passages; empty passages are omitted.
+Docker ingestion converts each currently supported PDF or image source file
+with Docling and exports the result to Markdown. Direct macOS ingestion
+extracts PDF text with PyMuPDF and uses Apple Vision OCR for images and scanned
+PDF pages. `chunk_text()` divides the extracted text into passages using
+`RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are omitted.
 
-Embedding work is batched. The application sends up to 64 chunks per Ollama
-embedding request, while grouping source/chunk records to keep source replacement
+Embedding work is batched. The application sends up to `RAG_EMBEDDING_BATCH_SIZE`
+chunks per Ollama embedding request, while grouping source/chunk records to keep source replacement
 transactional.
 
 ### Transaction and index behavior
@@ -349,11 +350,11 @@ It does not perform iterative or multi-hop retrieval, such as:
 3. issuing a follow-up retrieval query for that fact; and
 4. combining evidence across all retrieval passes.
 
-The chat model sees only the current question and the passages retrieved for
-that question. It does not receive prior questions or assistant responses as
-conversation context. Streamlit stores prior messages for display in the active
-browser session, but `ask()` is stateless and does not include those messages in
-the prompt sent to Ollama.
+`ask()` is stateless: it sends only the current question and passages retrieved
+for that question to Ollama. `ask_chat()` loads bounded persisted history and
+passes it as conversational context, but it does not perform another retrieval
+round or include prior claims as evidence. Streamlit and CLI persist chat
+messages through `ConversationStore`.
 
 Consequently, a standalone follow-up such as "Who founded that company?" may
 fail unless the missing subject is already included in the current question.
@@ -380,8 +381,9 @@ testing plan, and risks.
 - `Settings.from_env()` loads configuration.
 - `ChunkStore.stats()` provides document and passage counts.
 - `ingest_folder()` performs document indexing.
-- `ask()` performs retrieval and answer generation.
-- Streamlit session state stores chat messages for the active browser session.
+- `ask()` remains the stateless retrieval and answer entry point.
+- `ask_chat()` coordinates persisted conversation turns with retrieval and answer generation.
+- `ConversationStore` persists chat sessions and messages in DuckDB.
 
 The UI is organized into:
 
@@ -393,8 +395,9 @@ DuckDB connections are opened and closed for each UI operation rather than kept
 open across Streamlit reruns. This avoids retaining a database connection in
 long-lived Streamlit session state.
 
-The application stores chat history in Streamlit session state only. It does not
-persist chat messages to DuckDB or to the host filesystem.
+The application persists chat sessions and bounded recent history in DuckDB.
+Streamlit active-session state identifies the current session after reruns.
+Ollama retrieval remains single-hop; rewrite and second-hop behavior are deferred.
 
 ## Configuration
 
@@ -413,9 +416,23 @@ and an optional `.env` file.
 | `EMBEDDING_DIMENSIONS` | `768` | `768` | Stored vector dimensions |
 | `OLLAMA_NUM_CTX` | `4096` | `4096` | Chat context length |
 | `OLLAMA_NUM_PREDICT` | `512` | `512` | Maximum answer tokens |
+| `RAG_HISTORY_TURNS` | `4` | `4` | Recent complete conversation turn pairs |
+| `RAG_TOP_K` | `6` | `6` | Default retrieved passage count |
+| `RAG_TOP_K_OPTIONS` | `3,4,5,6,8,10` | `3,4,5,6,8,10` | Streamlit top-k choices |
+| `RAG_CHUNK_SIZE` | `1000` | `1000` | Characters per chunk |
+| `RAG_CHUNK_OVERLAP` | `150` | `150` | Characters overlapping adjacent chunks |
+| `RAG_EMBEDDING_BATCH_SIZE` | `64` | `64` | Ollama document embedding batch size |
+| `RAG_RETRIEVAL_CANDIDATE_MULTIPLIER` | `4` | `4` | Vector/keyword candidate pool multiplier |
+| `RAG_PROMPT_MIN_CHARS` | `512` | `512` | Minimum prompt context character budget |
+| `RAG_PROMPT_CHARS_PER_TOKEN` | `4` | `4` | Prompt character estimate per token |
+| `RAG_WEB_HOST` | `127.0.0.1` | unused | Streamlit host binding |
+| `RAG_WEB_PORT` | `8501` | unused | Streamlit host/container port |
 
-Positive integers are validated for context length, output length, and embedding
-dimensions. `DUCKDB_MEMORY_LIMIT` must use an accepted byte-unit format.
+Positive integers are validated for context length, output length, embedding
+dimensions, history turns, top-k, chunk boundaries, embedding batch size,
+candidate multiplier, and prompt budget values. Chunk overlap must be smaller
+than chunk size. Top-k options must be comma-separated positive integers.
+`DUCKDB_MEMORY_LIMIT` must use an accepted byte-unit format.
 
 ## Operational Workflows
 
@@ -487,9 +504,11 @@ automatic retry or fallback model.
 
 ### Unsupported or unreadable files
 
-The folder scanner ignores unsupported extensions. Parsing failures may stop
-folder ingestion; the HNSW and FTS finalization blocks still run before an
-exception escapes.
+The folder scanner ignores unsupported extensions. It currently supports PDF,
+PNG, JPG/JPEG, TIFF, and WebP. Plain text, Markdown, and DOCX formats are
+planned and are not represented by the `.env.example` or upload implementation.
+Per-file extraction failures are reported and existing source chunks are
+retained. The HNSW and FTS finalization blocks still run after extraction work.
 
 ### Partial source updates
 
@@ -516,9 +535,8 @@ Key constraints of the current architecture:
 - HNSW and FTS indexes consume memory and disk beyond the raw chunk text.
 - Long document ingestion may block Streamlit while it runs in the request
   thread.
-- Retrieval is single-hop and stateless; the system does not maintain Ollama
-  conversation history or perform iterative retrieval for multi-hop questions.
-- Chat history is session-local and is lost when Streamlit state is reset.
+- Retrieval is single-hop; persisted conversation context is sent to the answer
+  model but iterative or multi-hop retrieval is not implemented.
 - Concurrent web users would share one database and one documents folder.
 - Direct filesystem paths in Docker are container paths, not host URLs.
 

@@ -19,10 +19,19 @@ class ChunkSearchResult:
 
 
 class ChunkStore:
-    def __init__(self, database_path: Path, embedding_dimensions: int, memory_limit: str) -> None:
+    def __init__(
+        self,
+        database_path: Path,
+        embedding_dimensions: int,
+        memory_limit: str,
+        retrieval_candidate_multiplier: int | None = None,
+    ) -> None:
         database_path.parent.mkdir(parents=True, exist_ok=True)
         self._connection = duckdb.connect(str(database_path))
         self._embedding_dimensions = embedding_dimensions
+        self._retrieval_candidate_multiplier = retrieval_candidate_multiplier or 1
+        if self._retrieval_candidate_multiplier < 1:
+            raise ValueError("retrieval_candidate_multiplier must be positive")
         self._connection.execute("SET memory_limit = ?", [memory_limit])
         self._connection.execute("INSTALL vss;")
         self._connection.execute("LOAD vss;")
@@ -187,9 +196,9 @@ class ChunkStore:
             [
                 query_embedding,
                 query_embedding,
-                top_k * 4,
+                top_k * self._retrieval_candidate_multiplier,
                 query,
-                top_k * 4,
+                top_k * self._retrieval_candidate_multiplier,
                 top_k,
             ],
         ).fetchall()

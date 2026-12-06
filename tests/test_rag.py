@@ -35,6 +35,9 @@ def test_ask_returns_chunk_provenance(monkeypatch):
         chat_model="test-chat",
         context_length=4096,
         max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        top_k=6,
     )
 
     answer = ask("Question", settings, FakeStore())
@@ -57,6 +60,9 @@ def test_ask_reports_ollama_embedding_failure(monkeypatch):
         embedding_model="test",
         embedding_dimensions=3,
         chat_model="test-chat",
+        top_k=6,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
     )
 
     with pytest.raises(RuntimeError, match="Could not embed the query"):
@@ -84,6 +90,9 @@ def test_ask_reports_ollama_chat_failure(monkeypatch):
         chat_model="test-chat",
         context_length=4096,
         max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        top_k=6,
     )
 
     with pytest.raises(RuntimeError, match="Could not generate an answer"):
@@ -97,7 +106,14 @@ def test_ask_accepts_injected_query_embedder_answer_generator_and_retriever():
             return [1.0, 0.0, 0.0]
 
     class FakeGenerator:
-        def generate_answer(self, question, context, context_length, max_output_tokens):
+        def generate_answer(
+            self,
+            question,
+            context,
+            context_length,
+            max_output_tokens,
+            history=None,
+        ):
             assert question == "Question"
             assert "Relevant passage" in context
             assert context_length == 4096
@@ -125,6 +141,9 @@ def test_ask_accepts_injected_query_embedder_answer_generator_and_retriever():
         chat_model="test-chat",
         context_length=4096,
         max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        top_k=6,
     )
 
     answer = ask(

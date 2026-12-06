@@ -34,7 +34,11 @@ def test_embed_and_store_sources_batches_chunks_across_files():
 
     client = FakeClient()
     store = FakeStore()
-    settings = SimpleNamespace(embedding_model="test", embedding_dimensions=2)
+    settings = SimpleNamespace(
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+    )
 
     indexed = _embed_and_store_sources(
         [("first.pdf", ["first chunk"]), ("second.png", ["second chunk"])],
@@ -76,6 +80,9 @@ def test_embed_and_store_sources_accepts_injected_document_embedder():
         ollama_host="http://localhost:11434",
         embedding_model="test",
         embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
     )
 
     indexed = _embed_and_store_sources(
@@ -133,6 +140,9 @@ def test_ingest_folder_accepts_injected_document_extractor(monkeypatch, tmp_path
         ollama_host="http://localhost:11434",
         embedding_model="test",
         embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
     )
     store = FakeStore()
 
@@ -225,7 +235,12 @@ def test_ingest_folder_falls_back_when_docling_cannot_import(monkeypatch, tmp_pa
         def reconcile_sources(self, _retained_sources):
             return 0
 
-    settings = SimpleNamespace(ollama_host="http://localhost:11434")
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+    )
     assert ingestion.ingest_folder(tmp_path, settings, FakeStore()) == 1
     assert parsed_files == [document]
 
@@ -249,7 +264,12 @@ def test_ingest_folder_reconciles_removed_sources(monkeypatch, tmp_path):
         )
         monkeypatch.setattr(ingestion.ollama, "Client", lambda **_kwargs: object())
 
-        settings = SimpleNamespace(ollama_host="http://localhost:11434")
+        settings = SimpleNamespace(
+            ollama_host="http://localhost:11434",
+            embedding_batch_size=64,
+            chunk_size=1000,
+            chunk_overlap=150,
+        )
         assert ingestion.ingest_folder(tmp_path, settings, store) == 0
 
         assert store.stats() == (0, 0)
@@ -282,6 +302,11 @@ def test_failed_extraction_retains_existing_source(monkeypatch, tmp_path):
         with store.replace_source(source):
             store.insert_chunks([(source, "Existing passage", [1.0, 0.0])])
 
-        settings = SimpleNamespace(ollama_host="http://localhost:11434")
+        settings = SimpleNamespace(
+            ollama_host="http://localhost:11434",
+            embedding_batch_size=64,
+            chunk_size=1000,
+            chunk_overlap=150,
+        )
         assert ingestion.ingest_folder(tmp_path, settings, store) == 0
         assert store.stats() == (1, 1)

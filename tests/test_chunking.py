@@ -8,7 +8,7 @@ def test_chunk_text_applies_overlap() -> None:
 
 
 def test_chunk_text_handles_empty_input() -> None:
-    assert chunk_text("") == []
+    assert chunk_text("", chunk_size=1000, overlap=150) == []
 
 
 @pytest.mark.parametrize(

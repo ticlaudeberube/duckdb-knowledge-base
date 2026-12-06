@@ -14,19 +14,25 @@ from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
-BATCH_SIZE = 64
 
 
 class OllamaDocumentEmbedder:
-    def __init__(self, host: str, model: str, dimensions: int) -> None:
+    def __init__(
+        self,
+        host: str,
+        model: str,
+        dimensions: int,
+        batch_size: int,
+    ) -> None:
         self._client = ollama.Client(host=host)
         self._model = model
         self._dimensions = dimensions
+        self._batch_size = batch_size
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         embeddings: list[list[float]] = []
-        for start in range(0, len(texts), BATCH_SIZE):
-            batch = texts[start : start + BATCH_SIZE]
+        for start in range(0, len(texts), self._batch_size):
+            batch = texts[start : start + self._batch_size]
             response = self._client.embed(
                 model=self._model,
                 input=[format_embedding_input(text, self._model, "document") for text in batch],
@@ -112,8 +118,8 @@ def _embed_and_store_sources(
     texts = [chunk for _, chunks in sources for chunk in chunks]
     if document_embedder is None:
         embeddings = []
-        for start in range(0, len(texts), BATCH_SIZE):
-            batch = texts[start : start + BATCH_SIZE]
+        for start in range(0, len(texts), settings.embedding_batch_size):
+            batch = texts[start : start + settings.embedding_batch_size]
             batch_embeddings = ollama_client.embed(
                 model=settings.embedding_model,
                 input=[
@@ -193,6 +199,7 @@ def ingest_folder(
                         settings.ollama_host,
                         settings.embedding_model,
                         settings.embedding_dimensions,
+                        settings.embedding_batch_size,
                     )
                     indexed += _embed_and_store_sources(
                         pending_sources,
@@ -247,19 +254,34 @@ def ingest_folder(
                 with store.replace_source(source):
                     pass
                 continue
-            chunks = [chunk for chunk in chunk_text(markdown) if chunk.strip()]
+            chunks = [
+                chunk
+                for chunk in chunk_text(
+                    markdown,
+                    chunk_size=settings.chunk_size,
+                    overlap=settings.chunk_overlap,
+                )
+                if chunk.strip()
+            ]
 
-            if pending_sources and pending_chunk_count + len(chunks) > BATCH_SIZE:
+            if (
+                pending_sources
+                and pending_chunk_count + len(chunks) > settings.embedding_batch_size
+            ):
                 flush_pending()
-            if len(chunks) >= BATCH_SIZE:
+            if len(chunks) >= settings.embedding_batch_size:
                 flush_pending()
                 indexed += _embed_and_store_sources(
-                    [(source, chunks)], settings, ollama_client, store
+                    [(source, chunks)],
+                    settings,
+                    ollama_client,
+                    store,
+                    document_embedder,
                 )
                 continue
             pending_sources.append((source, chunks))
             pending_chunk_count += len(chunks)
-            if pending_chunk_count >= BATCH_SIZE:
+            if pending_chunk_count >= settings.embedding_batch_size:
                 flush_pending()
         flush_pending()
         store.reconcile_sources(retained_sources)

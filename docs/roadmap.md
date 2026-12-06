@@ -5,6 +5,26 @@ prioritizes correctness and evidence quality before adding model calls or
 interface features. There are no calendar dates; each phase starts when its
 prerequisites and exit criteria are met.
 
+## Implementation status
+
+The following review and MVP work is implemented:
+
+- stale-source reconciliation;
+- transactional source replacement;
+- chunk-level provenance;
+- fixed retrieval and Ollama-failure tests;
+- narrow SOLID protocols for retrieval, embedding, extraction, and answer
+  generation;
+- persisted single-hop chat sessions through `ConversationStore`;
+- CLI and Streamlit chat session entry points;
+- environment-driven chunking, retrieval, prompt, history, and web settings.
+
+The following items remain planned:
+
+- `.txt`, `.md`, and `.docx` extractors;
+- opt-in query rewriting;
+- optional second-hop retrieval.
+
 For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
 For multi-turn chat implementation details, see the
 [multi-hop chat plan](./plans/multi-hop-chat-plan.md).
@@ -54,6 +74,24 @@ integration paths have explicit coverage.
 
 **Exit:** retrieval changes improve or preserve answer grounding and source
 relevance; added complexity has measured value.
+
+## Phase 3.1: expand text ingestion
+
+- Add first-class plain-text ingestion for `.txt` files.
+- Add Markdown ingestion for `.md` files, preserving headings and separating
+  fenced or structured content without treating every line as an independent
+  document.
+- Add DOCX ingestion for `.docx` files using a maintained extraction dependency
+  or an optional extractor.
+- Add format detection, deterministic discovery, empty-document handling,
+  malformed-file handling, and upload validation for each format.
+- Preserve source paths and, where extraction provides them, heading or
+  section metadata.
+- Add extractor fixtures and tests for encoding, paragraphs, tables, headings,
+  embedded content, and extraction failures.
+
+**Exit:** text and DOCX sources use the same chunking, embedding, transactional
+replacement, HNSW, FTS, provenance, and removal behavior as existing formats.
 
 ## Phase 4: deliver conversation-aware single-hop chat
 

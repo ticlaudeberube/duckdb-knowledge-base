@@ -4,8 +4,9 @@ from pathlib import Path
 import streamlit as st
 
 from duckdb_knowledge_base.config import Settings
+from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.ingestion import SUPPORTED_EXTENSIONS, ingest_folder
-from duckdb_knowledge_base.rag import Answer, create_rag_pipeline
+from duckdb_knowledge_base.rag import Answer, ask_chat
 from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ def _read_stats(settings: Settings) -> tuple[int, int]:
         settings.database_path,
         settings.embedding_dimensions,
         settings.memory_limit,
+        settings.retrieval_candidate_multiplier,
     ) as store:
         return store.stats()
 
@@ -46,17 +48,58 @@ def _index_folder(settings: Settings) -> int:
         settings.database_path,
         settings.embedding_dimensions,
         settings.memory_limit,
+        settings.retrieval_candidate_multiplier,
     ) as store:
         return ingest_folder(settings.documents_path, settings, store)
 
 
-def _answer_question(question: str, settings: Settings, top_k: int) -> Answer:
-    with ChunkStore(
-        settings.database_path,
-        settings.embedding_dimensions,
-        settings.memory_limit,
-    ) as store:
-        return create_rag_pipeline(settings, store).ask(question, top_k)
+def _ensure_active_session(settings: Settings) -> str:
+    with ConversationStore(settings.database_path) as conversations:
+        session_id = st.session_state.get("active_session_id")
+        session = conversations.get_or_create_session(session_id)
+    st.session_state["active_session_id"] = session.id
+    return session.id
+
+
+def _load_messages(settings: Settings, session_id: str):
+    with ConversationStore(settings.database_path) as conversations:
+        messages = conversations.load_recent_messages(
+            session_id,
+            settings.history_turns,
+        )
+    return [
+        {
+            "role": message.role,
+            "text": message.content,
+            "sources": message.source_snapshot or [],
+        }
+        for message in messages
+    ]
+
+
+def _answer_question(
+    question: str,
+    settings: Settings,
+    top_k: int,
+    session_id: str,
+) -> Answer:
+    with (
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+        ) as store,
+        ConversationStore(settings.database_path) as conversations,
+    ):
+        return ask_chat(
+            session_id,
+            question,
+            settings,
+            conversations,
+            store,
+            top_k,
+        )
 
 
 def _render_sidebar(settings: Settings) -> None:
@@ -127,12 +170,22 @@ def _render_sidebar(settings: Settings) -> None:
             LOGGER.exception("Could not index documents folder")
             st.sidebar.error(f"Indexing failed: {error}")
 
+    if st.sidebar.button("New chat", use_container_width=True):
+        try:
+            with ConversationStore(settings.database_path) as conversations:
+                session = conversations.create_session()
+            st.session_state["active_session_id"] = session.id
+            st.rerun()
+        except Exception as error:
+            LOGGER.exception("Could not create chat session")
+            st.sidebar.error(f"Could not create chat session: {error}")
+
     st.sidebar.divider()
     st.sidebar.caption(f"Embedding · `{settings.embedding_model}`")
     st.sidebar.caption(f"Answer model · `{settings.chat_model}`")
 
 
-def _render_chat(settings: Settings) -> None:
+def _render_chat(settings: Settings, session_id: str) -> None:
     st.markdown(
         """
         <div class="eyebrow">LOCAL KNOWLEDGE BASE&nbsp;&nbsp; / &nbsp;&nbsp;ASK</div>
@@ -143,12 +196,12 @@ def _render_chat(settings: Settings) -> None:
     )
     top_k = st.select_slider(
         "Context passages",
-        options=[3, 4, 5, 6, 8, 10],
-        value=6,
+        options=list(settings.top_k_options),
+        value=settings.top_k,
         help="How many relevant passages to give the answer model.",
     )
 
-    messages = st.session_state.setdefault("messages", [])
+    messages = _load_messages(settings, session_id)
     for message in messages:
         with st.chat_message(message["role"]):
             st.markdown(message["text"])
@@ -165,7 +218,7 @@ def _render_chat(settings: Settings) -> None:
         with st.chat_message("assistant"):
             with st.spinner("Searching and composing an answer…"):
                 try:
-                    answer = _answer_question(question, settings, top_k)
+                    answer = _answer_question(question, settings, top_k, session_id)
                 except Exception as error:
                     LOGGER.exception("Could not answer question")
                     st.error(f"Could not answer this question: {error}")
@@ -253,8 +306,9 @@ def main() -> None:
         unsafe_allow_html=True,
     )
     settings = Settings.from_env()
+    session_id = _ensure_active_session(settings)
     _render_sidebar(settings)
-    _render_chat(settings)
+    _render_chat(settings, session_id)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-def chunk_text(text: str, chunk_size: int = 1000, overlap: int = 150) -> list[str]:
+def chunk_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
     if overlap < 0 or overlap >= chunk_size:

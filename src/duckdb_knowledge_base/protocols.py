@@ -48,4 +48,5 @@ class AnswerGenerator(Protocol):
         context: str,
         context_length: int,
         max_output_tokens: int,
+        history: list[object] | None = None,
     ) -> str: ...

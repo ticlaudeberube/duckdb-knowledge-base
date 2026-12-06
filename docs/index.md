@@ -6,6 +6,8 @@ Start here for the DuckDB Knowledge Base documentation.
 
 - [System architecture](./architecture.md) — runtime components, storage,
   ingestion, and deployment.
+- [Embedding strategy](./embedding-strategy.md) — chunking, Ollama task prefixes,
+  vector dimensions, hybrid retrieval, and reindex requirements.
 - [README](../README.md) — setup, configuration, and everyday CLI/web usage.
 
 ## Plans

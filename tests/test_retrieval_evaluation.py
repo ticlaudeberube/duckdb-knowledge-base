@@ -112,6 +112,9 @@ def test_unrelated_query_corpus_is_answered_as_insufficient(monkeypatch, tmp_pat
             chat_model="test-chat",
             context_length=4096,
             max_output_tokens=512,
+            prompt_min_chars=512,
+            prompt_chars_per_token=4,
+            top_k=6,
         )
 
         answer = ask("What is the recipe for pasta?", settings, store)

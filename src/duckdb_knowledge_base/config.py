@@ -21,6 +21,27 @@ def _positive_int_from_env(name: str, default: str) -> int:
     return value
 
 
+def _nonnegative_int_from_env(name: str, default: str) -> int:
+    try:
+        value = int(os.getenv(name, default))
+    except ValueError as error:
+        raise ValueError(f"{name} must be a non-negative integer") from error
+    if value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+    return value
+
+
+def _int_list_from_env(name: str, default: str) -> tuple[int, ...]:
+    raw = os.getenv(name, default)
+    try:
+        values = tuple(int(value.strip()) for value in raw.split(",") if value.strip())
+    except ValueError as error:
+        raise ValueError(f"{name} must contain comma-separated positive integers") from error
+    if not values or any(value < 1 for value in values):
+        raise ValueError(f"{name} must contain comma-separated positive integers")
+    return tuple(dict.fromkeys(values))
+
+
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
@@ -32,6 +53,15 @@ class Settings:
     ollama_host: str
     context_length: int
     max_output_tokens: int
+    history_turns: int
+    top_k: int
+    top_k_options: tuple[int, ...]
+    chunk_size: int
+    chunk_overlap: int
+    embedding_batch_size: int
+    retrieval_candidate_multiplier: int
+    prompt_min_chars: int
+    prompt_chars_per_token: int
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -39,6 +69,20 @@ class Settings:
         dimensions = _positive_int_from_env("EMBEDDING_DIMENSIONS", "768")
         context_length = _positive_int_from_env("OLLAMA_NUM_CTX", "4096")
         max_output_tokens = _positive_int_from_env("OLLAMA_NUM_PREDICT", "512")
+        history_turns = _positive_int_from_env("RAG_HISTORY_TURNS", "4")
+        top_k = _positive_int_from_env("RAG_TOP_K", "6")
+        top_k_options = _int_list_from_env("RAG_TOP_K_OPTIONS", "3,4,5,6,8,10")
+        chunk_size = _positive_int_from_env("RAG_CHUNK_SIZE", "1000")
+        chunk_overlap = _nonnegative_int_from_env("RAG_CHUNK_OVERLAP", "150")
+        if chunk_overlap >= chunk_size:
+            raise ValueError("RAG_CHUNK_OVERLAP must be smaller than RAG_CHUNK_SIZE")
+        embedding_batch_size = _positive_int_from_env("RAG_EMBEDDING_BATCH_SIZE", "64")
+        retrieval_candidate_multiplier = _positive_int_from_env(
+            "RAG_RETRIEVAL_CANDIDATE_MULTIPLIER",
+            "4",
+        )
+        prompt_min_chars = _positive_int_from_env("RAG_PROMPT_MIN_CHARS", "512")
+        prompt_chars_per_token = _positive_int_from_env("RAG_PROMPT_CHARS_PER_TOKEN", "4")
 
         memory_limit = os.getenv("DUCKDB_MEMORY_LIMIT", "4GB")
         if not MEMORY_LIMIT_PATTERN.fullmatch(memory_limit):
@@ -57,4 +101,13 @@ class Settings:
             ollama_host=os.getenv("OLLAMA_HOST", "http://localhost:11434"),
             context_length=context_length,
             max_output_tokens=max_output_tokens,
+            history_turns=history_turns,
+            top_k=top_k,
+            top_k_options=top_k_options,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            embedding_batch_size=embedding_batch_size,
+            retrieval_candidate_multiplier=retrieval_candidate_multiplier,
+            prompt_min_chars=prompt_min_chars,
+            prompt_chars_per_token=prompt_chars_per_token,
         )

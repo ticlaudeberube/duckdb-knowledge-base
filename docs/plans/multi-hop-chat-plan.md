@@ -19,7 +19,8 @@ streaming, summarization, or concurrent DuckDB writers.
 
 - `ChunkStore` provides persistent chunks and hybrid vector/BM25 search.
 - `ask()` performs one embedding and one retrieval pass.
-- Streamlit stores the transcript only in transient session state.
+- Streamlit loads active-session transcripts from `ConversationStore`; Ollama
+  retrieval remains single-hop.
 - Ollama is external to Docker and is reached through `OLLAMA_HOST_DOCKER`.
 - Default inference uses a 4096-token context and 512 output tokens.
 - The CLI and web app use the same Python package and DuckDB file.

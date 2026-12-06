@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import ollama
 
 from duckdb_knowledge_base.config import Settings
+from duckdb_knowledge_base.conversation import ChatMessage, ChatService, ConversationStore
 from duckdb_knowledge_base.embeddings import format_embedding_input
 from duckdb_knowledge_base.protocols import AnswerGenerator, ChunkRetriever, QueryEmbedder
 from duckdb_knowledge_base.store import ChunkRetrieverAdapter, ChunkStore
@@ -43,9 +44,17 @@ class OllamaQueryEmbedder:
 
 
 class OllamaAnswerGenerator:
-    def __init__(self, host: str, model: str) -> None:
+    def __init__(
+        self,
+        host: str,
+        model: str,
+        prompt_min_chars: int,
+        prompt_chars_per_token: int,
+    ) -> None:
         self._client = ollama.Client(host=host)
         self._model = model
+        self._prompt_min_chars = prompt_min_chars
+        self._prompt_chars_per_token = prompt_chars_per_token
 
     def generate_answer(
         self,
@@ -53,7 +62,25 @@ class OllamaAnswerGenerator:
         context: str,
         context_length: int,
         max_output_tokens: int,
+        history: list[ChatMessage] | None = None,
     ) -> str:
+        history_text = ""
+        if history:
+            history_text = "Recent conversation:\n" + "\n".join(
+                f"{message.role}: {message.content}" for message in history
+            )
+        prompt_prefix = (
+            "Answer using only the context below. If the context does not contain "
+            "the answer, say so.\n\n"
+        )
+        prompt_budget_chars = max(
+            self._prompt_min_chars,
+            (context_length - max_output_tokens) * self._prompt_chars_per_token,
+        )
+        fixed_prompt_chars = len(prompt_prefix) + len(history_text) + len(question) + 32
+        remaining_context_chars = max(0, prompt_budget_chars - fixed_prompt_chars)
+        if len(context) > remaining_context_chars:
+            context = context[:remaining_context_chars].rstrip()
         try:
             response = self._client.chat(
                 model=self._model,
@@ -61,8 +88,8 @@ class OllamaAnswerGenerator:
                     {
                         "role": "user",
                         "content": (
-                            "Answer using only the context below. If the context does not contain "
-                            "the answer, say so.\n\n"
+                            f"{prompt_prefix}"
+                            f"{history_text}\n\n"
                             f"Context:\n{context}\n\nQuestion: {question}"
                         ),
                     }
@@ -93,9 +120,15 @@ class RAGPipeline:
         self._query_embedder = query_embedder
         self._answer_generator = answer_generator
 
-    def ask(self, question: str, top_k: int = 6) -> Answer:
+    def ask(
+        self,
+        question: str,
+        top_k: int | None = None,
+        history: list[ChatMessage] | None = None,
+    ) -> Answer:
         if not question.strip():
             raise ValueError("Question must not be empty")
+        top_k = top_k or self._settings.top_k
         if top_k < 1:
             raise ValueError("top_k must be positive")
 
@@ -110,6 +143,7 @@ class RAGPipeline:
             context,
             self._settings.context_length,
             self._settings.max_output_tokens,
+            history,
         )
         return Answer(
             text=text,
@@ -130,6 +164,8 @@ def create_rag_pipeline(settings: Settings, store: ChunkStore) -> RAGPipeline:
         answer_generator=OllamaAnswerGenerator(
             settings.ollama_host,
             settings.chat_model,
+            settings.prompt_min_chars,
+            settings.prompt_chars_per_token,
         ),
     )
 
@@ -138,7 +174,7 @@ def ask(
     question: str,
     settings: Settings,
     store: ChunkStore,
-    top_k: int = 6,
+    top_k: int | None = None,
     *,
     query_embedder: QueryEmbedder | None = None,
     answer_generator: AnswerGenerator | None = None,
@@ -146,6 +182,7 @@ def ask(
 ) -> Answer:
     if not question.strip():
         raise ValueError("Question must not be empty")
+    top_k = top_k or settings.top_k
     if top_k < 1:
         raise ValueError("top_k must be positive")
 
@@ -158,6 +195,8 @@ def ask(
     answer_generator = answer_generator or OllamaAnswerGenerator(
         settings.ollama_host,
         settings.chat_model,
+        settings.prompt_min_chars,
+        settings.prompt_chars_per_token,
     )
     pipeline = RAGPipeline(
         settings=settings,
@@ -166,3 +205,23 @@ def ask(
         answer_generator=answer_generator,
     )
     return pipeline.ask(question, top_k)
+
+
+def ask_chat(
+    session_id: str,
+    question: str,
+    settings: Settings,
+    conversation_store: ConversationStore,
+    chunk_store: ChunkStore,
+    top_k: int | None = None,
+    *,
+    pipeline: RAGPipeline | None = None,
+) -> Answer:
+    pipeline = pipeline or create_rag_pipeline(settings, chunk_store)
+    chat_service = ChatService(conversation_store, pipeline)
+    return chat_service.ask(
+        session_id,
+        question,
+        top_k,
+        settings.history_turns,
+    )
