@@ -1,5 +1,220 @@
 # Whole-Project Review Plan
 
+## Latest refresh: 2026-12-06
+
+This refresh is based on the project after the four new engineering skills and the
+chat, conversation, contextualization, and second-hop work were added.
+
+### Verified baseline
+
+- `uv run pytest`: 66 passed.
+- `uv run ruff check .`: passed.
+- `uv run ruff format --check .`: passed.
+- `docker compose config --quiet`: passed.
+- `docker compose build`: passed for both `rag` and `web`.
+- Python 3.11.13, pytest 9.2.0, and the current macOS host were used.
+- Docker did not run smoke tests that require Ollama, and no live Ollama quality
+  or latency measurement was completed.
+
+### Current architecture snapshot
+
+- `store.py` owns DuckDB chunk persistence and hybrid retrieval.
+- `conversation.py` owns persisted chat sessions and opens a separate DuckDB
+  connection for the same database file.
+- `rag.py` coordinates retrieval, Ollama providers, rewriting, evidence-gap
+  detection, answer generation, and chat entry points.
+- `ingestion.py` owns extraction routing, chunk batching, source replacement,
+  reconciliation, and index refresh.
+- `app.py` owns Streamlit state, upload handling, and presentation.
+- `cli.py` owns argument parsing and direct/Docker command entry points.
+- Optional chat rewriting and second-hop retrieval are implemented but disabled
+  in the default settings.
+
+### New findings
+
+#### F-005
+
+1. **Finding ID:** F-005
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** DuckDB connection lifecycle and persistence
+5. **Reproducible behavior or evidence:** `ChunkStore` and `ConversationStore`
+   each open their own connection to the same database file. CLI chat holds both
+   connections; Streamlit also opens and closes separate connections across
+   helper calls.
+6. **Root cause:** Chunk persistence and chat persistence share a database path
+   but have no shared connection owner or explicit writer coordination.
+7. **Smallest fix:** Establish one application-owned DuckDB connection lifecycle
+   per entry point, or add a narrowly scoped database facade that owns both chunk
+   and conversation schemas. Document and enforce sequential CLI/web writes.
+8. **Verification test:** Add temporary-database tests for process-style and
+   helper-style reopen behavior, simultaneous read/write lock outcomes, and clean
+   close after ingest/chat failures.
+9. **Milestone or follow-up owner:** Phase 1 connection and operational hardening.
+
+#### F-006
+
+1. **Finding ID:** F-006
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Full-folder ingestion replacement
+5. **Reproducible behavior or evidence:** Source replacement is transactional,
+   but each source is committed independently. An interrupted embedding batch,
+   extraction failure, or later reconciliation failure can leave a successfully
+   processed prefix replaced while the rest of the folder has not finished.
+6. **Root cause:** The ingestion orchestrator has per-source transactions rather
+   than an explicit folder-ingestion transaction or staged commit protocol.
+7. **Smallest fix:** First extract and embed into a staging area, validate all
+   sources, then perform one bounded replacement/reconciliation transaction.
+   Preserve existing data if staging or extraction fails and make partial
+   extraction/replacement an explicit result.
+8. **Verification test:** Kill or fake-fail embedding at each batch boundary in a
+   temporary database and assert the source set, chunk rows, FTS, and HNSW remain
+   in the pre-run state.
+9. **Milestone or follow-up owner:** Phase 1 ingestion correctness.
+
+#### F-007
+
+1. **Finding ID:** F-007
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Schema and embedding migration
+5. **Reproducible behavior or evidence:** The chunk table and HNSW index are
+   created with `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`.
+   There is no schema-version record or rollback/migration path when embedding
+   dimensions or model metadata change.
+6. **Root cause:** The database uses implicit schema initialization instead of
+   versioned migrations.
+7. **Smallest fix:** Define schema/index versions, record model and dimension
+   metadata, fail startup clearly for incompatibility, and provide an explicit
+   offline rebuild or transaction-safe migration command.
+8. **Verification test:** Reopen temporary databases with missing chat tables,
+   missing FTS/HNSW structures, changed dimensions, and incompatible HNSW metadata;
+   assert actionable startup behavior and data-safe recovery.
+9. **Milestone or follow-up owner:** Before release of a persisted data format.
+
+#### F-008
+
+1. **Finding ID:** F-008
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Local database privacy and `.gitignore`
+5. **Reproducible behavior or evidence:** Direct defaults create `rag.duckdb`,
+   but `.gitignore` ignores only `rag.duckdb.wal`; the database file is not
+   explicitly ignored. Docker uses `./data/rag.duckdb`, which is outside
+   `data/ingestion` ignores but should also be treated as generated private data.
+6. **Root cause:** Generated database protections are incomplete for the direct
+   and Docker path variants.
+7. **Smallest fix:** Ignore root and nested `*.duckdb`, `*.duckdb.wal`, and related
+   generated database files; ensure no example database or source document is
+   tracked; validate the bind-mount target as a file.
+8. **Verification test:** Run Git tracked-file checks for direct and Docker database
+   names plus WAL files, and test startup when the Docker database file is absent.
+9. **Milestone or follow-up owner:** Phase 1 security and operational hardening.
+
+#### F-009
+
+1. **Finding ID:** F-009
+2. **Severity:** Minor
+3. **Status:** Open
+4. **Affected component:** `rag.py`, `app.py`, and `ingestion.py`
+5. **Reproducible behavior or evidence:** Retrieval, Ollama integrations, chat
+   orchestration, and multi-hop behavior share `rag.py`; Streamlit presentation
+   includes direct error handling and service setup; ingestion includes orchestration
+   and batching in a 341-line module.
+6. **Root cause:** Feature growth has exceeded the smallest responsibility-oriented
+   module boundaries described in the architecture skill.
+7. **Smallest fix:** Extract provider adapters and retrieval-stage orchestration
+   only where a real boundary exists. Split chat persistence from RAG orchestration,
+   and separate ingestion planning/execution from platform extraction adapters.
+8. **Verification test:** Preserve behavior with focused tests around the public
+   CLI/UI commands and protocol-based fakes; avoid refactors that require live
+   Ollama or Docling.
+9. **Milestone or follow-up owner:** Phase 2 and Phase 3 maintainability work.
+
+#### F-010
+
+1. **Finding ID:** F-010
+2. **Severity:** Major
+3. **Status:** Open
+4. **Affected component:** Retrieval quality and optional stages
+5. **Reproducible behavior or evidence:** Unit tests and evaluation commands exist,
+   but the corpus remains starter-sized and both rewriting and second-hop retrieval
+   are disabled by default. Answer-term metrics are not a sufficient unsupported
+   claim check.
+6. **Root cause:** Quality evidence and manual grounding review have not yet reached
+   release-gate depth.
+7. **Smallest fix:** Expand the source-verified corpus across keyword, semantic,
+   mixed, unrelated, and multi-hop cases; record environment/model/database
+   baselines; add manual evidence review and latency measurements.
+8. **Verification test:** 90% fixed-corpus Recall@6, 80% MRR, no unsupported claim
+   on unrelated queries, and no more than 20% retrieval-latency regression.
+9. **Milestone or follow-up owner:** Before enabling rewriting or multi-hop by
+   default.
+
+### Prioritized future refactoring
+
+The following work should be executed in dependency order. Findings must remain
+open until their named verification passes.
+
+1. **Protect generated data and define database compatibility**
+   - Ignore direct and Docker DuckDB/WAL files.
+   - Define schema and index versions.
+   - Record embedding model and dimension metadata.
+   - Implement clear incompatible-database startup behavior and an offline rebuild
+     procedure.
+
+2. **Make one ingestion operation all-or-nothing at the folder level**
+   - Stage extraction and embeddings before source replacement.
+   - Separate successful empty-document handling from extraction failure.
+   - Make reconciliation the final commit step.
+   - Refresh FTS/HNSW only after a committed successful reconciliation.
+
+3. **Unify the database owner and write lifecycle**
+   - Prefer a shared application/database facade or a single connection owner.
+   - Keep chunk and conversation persistence in consistent transactions.
+   - Add connection-close and lock-leak tests.
+   - Continue enforcing one active writer in CLI/Streamlit.
+
+4. **Reduce module responsibilities**
+   - Extract Ollama answer/embedding/rewrite/gap providers behind the existing
+     protocols.
+   - Keep `RAGPipeline` as retrieval-stage orchestration rather than a provider
+     implementation container.
+   - Move platform extraction adapters behind a stable extractor contract.
+   - Keep Streamlit responsible for UI state and presentation; keep CLI formatting
+     separate from domain behavior.
+
+5. **Strengthen behavior tests**
+   - Add interruption, rollback, migration, and lock tests using `tmp_path`.
+   - Add deterministic provider fakes for all Ollama operations.
+   - Test upload filename/path handling, malformed files, OCR fallbacks, and
+     missing/empty indexes.
+   - Keep tests offline and behavior-based.
+
+6. **Broaden retrieval evaluation**
+   - Expand the fixed corpus and record model/database/environment baselines.
+   - Separate baseline, rewriting, and second-hop measurements.
+   - Add manual answer/evidence review and latency reporting.
+   - Enable optional stages only after positive evidence and gate checks.
+
+7. **Finish operational hardening**
+   - Validate Docker database bind-mount targets are files, not directories.
+   - Test absent database, Ollama outages, invalid mounts, and container restart.
+   - Remove environment duplication between `rag` and `web` by a shared Compose
+     anchor or generated configuration once behavior is stable.
+   - Recheck direct and Docker setup paths after dependency changes.
+
+### Release gates
+
+Do not enable rewriting or second-hop retrieval by default until:
+
+- quality gates pass on an expanded fixed corpus;
+- manual evidence review finds no unsupported supported-context claims;
+- retrieval latency remains within the 20% regression threshold;
+- ingestion, migration, privacy, and connection lifecycle majors are fixed and
+  covered by passing tests.
+
 ## Review scope
 
 Review all application surfaces:
