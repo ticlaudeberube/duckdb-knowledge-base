@@ -53,6 +53,46 @@ def test_embed_and_store_sources_batches_chunks_across_files():
     ]
 
 
+def test_embed_and_store_sources_accepts_injected_document_embedder():
+    class FakeEmbedder:
+        def embed_documents(self, texts):
+            assert texts == ["first chunk", "second chunk"]
+            return [[0.1, 0.2], [0.3, 0.4]]
+
+    class FakeStore:
+        def __init__(self):
+            self.rows = []
+
+        @contextmanager
+        def replace_source(self, source):
+            self.source = source
+            yield
+
+        def insert_chunks(self, rows):
+            self.rows.extend(rows)
+
+    store = FakeStore()
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+    )
+
+    indexed = _embed_and_store_sources(
+        [("first.pdf", ["first chunk"]), ("second.png", ["second chunk"])],
+        settings,
+        object(),
+        store,
+        FakeEmbedder(),
+    )
+
+    assert indexed == 2
+    assert [row[:2] for row in store.rows] == [
+        ("first.pdf", "first chunk"),
+        ("second.png", "second chunk"),
+    ]
+
+
 def test_extract_image_text_uses_native_ocr(monkeypatch, tmp_path):
     class FakeOCR:
         def __init__(self, filepath, recognition_level):

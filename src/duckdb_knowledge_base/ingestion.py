@@ -9,11 +9,40 @@ import pymupdf
 from duckdb_knowledge_base.chunking import chunk_text
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.embeddings import format_embedding_input
+from duckdb_knowledge_base.protocols import ChunkWriter, DocumentEmbedder
 from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"}
 BATCH_SIZE = 64
+
+
+class OllamaDocumentEmbedder:
+    def __init__(self, host: str, model: str, dimensions: int) -> None:
+        self._client = ollama.Client(host=host)
+        self._model = model
+        self._dimensions = dimensions
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        embeddings: list[list[float]] = []
+        for start in range(0, len(texts), BATCH_SIZE):
+            batch = texts[start : start + BATCH_SIZE]
+            response = self._client.embed(
+                model=self._model,
+                input=[format_embedding_input(text, self._model, "document") for text in batch],
+            )
+            batch_embeddings = response.embeddings
+            if len(batch_embeddings) != len(batch):
+                raise RuntimeError(
+                    f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
+                )
+            if any(len(embedding) != self._dimensions for embedding in batch_embeddings):
+                raise ValueError(
+                    f"Embedding model {self._model!r} did not return "
+                    f"{self._dimensions}-dimensional vectors"
+                )
+            embeddings.extend(batch_embeddings)
+        return embeddings
 
 
 def extract_image_text(filepath: Path) -> str:
@@ -59,29 +88,35 @@ def _embed_and_store_sources(
     sources: list[tuple[str, list[str]]],
     settings: Settings,
     ollama_client: ollama.Client,
-    store: ChunkStore,
+    store: ChunkWriter,
+    document_embedder: DocumentEmbedder | None = None,
 ) -> int:
     texts = [chunk for _, chunks in sources for chunk in chunks]
-    embeddings = []
-    for start in range(0, len(texts), BATCH_SIZE):
-        batch = texts[start : start + BATCH_SIZE]
-        batch_embeddings = ollama_client.embed(
-            model=settings.embedding_model,
-            input=[
-                format_embedding_input(chunk, settings.embedding_model, "document")
-                for chunk in batch
-            ],
-        ).embeddings
-        if len(batch_embeddings) != len(batch):
-            raise RuntimeError(
-                f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
-            )
-        if any(len(embedding) != settings.embedding_dimensions for embedding in batch_embeddings):
-            raise ValueError(
-                f"Embedding model {settings.embedding_model!r} did not return "
-                f"{settings.embedding_dimensions}-dimensional vectors"
-            )
-        embeddings.extend(batch_embeddings)
+    if document_embedder is None:
+        embeddings = []
+        for start in range(0, len(texts), BATCH_SIZE):
+            batch = texts[start : start + BATCH_SIZE]
+            batch_embeddings = ollama_client.embed(
+                model=settings.embedding_model,
+                input=[
+                    format_embedding_input(chunk, settings.embedding_model, "document")
+                    for chunk in batch
+                ],
+            ).embeddings
+            if len(batch_embeddings) != len(batch):
+                raise RuntimeError(
+                    f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
+                )
+            if any(
+                len(embedding) != settings.embedding_dimensions for embedding in batch_embeddings
+            ):
+                raise ValueError(
+                    f"Embedding model {settings.embedding_model!r} did not return "
+                    f"{settings.embedding_dimensions}-dimensional vectors"
+                )
+            embeddings.extend(batch_embeddings)
+    else:
+        embeddings = document_embedder.embed_documents(texts)
     offset = 0
     for source, chunks in sources:
         source_embeddings = embeddings[offset : offset + len(chunks)]
@@ -96,7 +131,13 @@ def _embed_and_store_sources(
     return len(texts)
 
 
-def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
+def ingest_folder(
+    folder: Path,
+    settings: Settings,
+    store: ChunkStore,
+    *,
+    document_embedder: DocumentEmbedder | None = None,
+) -> int:
     try:
         from docling.document_converter import DocumentConverter
 
@@ -127,7 +168,37 @@ def ingest_folder(folder: Path, settings: Settings, store: ChunkStore) -> int:
     def flush_pending() -> None:
         nonlocal indexed, pending_chunk_count
         if pending_sources:
-            indexed += _embed_and_store_sources(pending_sources, settings, ollama_client, store)
+            if document_embedder is None:
+                if hasattr(settings, "embedding_model") and hasattr(
+                    settings, "embedding_dimensions"
+                ):
+                    adapter = OllamaDocumentEmbedder(
+                        settings.ollama_host,
+                        settings.embedding_model,
+                        settings.embedding_dimensions,
+                    )
+                    indexed += _embed_and_store_sources(
+                        pending_sources,
+                        settings,
+                        ollama_client,
+                        store,
+                        adapter,
+                    )
+                else:
+                    indexed += _embed_and_store_sources(
+                        pending_sources,
+                        settings,
+                        ollama_client,
+                        store,
+                    )
+            else:
+                indexed += _embed_and_store_sources(
+                    pending_sources,
+                    settings,
+                    ollama_client,
+                    store,
+                    document_embedder,
+                )
             pending_sources.clear()
             pending_chunk_count = 0
 

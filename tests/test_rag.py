@@ -56,6 +56,7 @@ def test_ask_reports_ollama_embedding_failure(monkeypatch):
         ollama_host="http://localhost:11434",
         embedding_model="test",
         embedding_dimensions=3,
+        chat_model="test-chat",
     )
 
     with pytest.raises(RuntimeError, match="Could not embed the query"):

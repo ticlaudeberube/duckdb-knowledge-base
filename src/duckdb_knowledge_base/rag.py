@@ -79,6 +79,45 @@ class OllamaAnswerGenerator:
         return response.message.content
 
 
+class RAGPipeline:
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        retriever: ChunkRetriever,
+        query_embedder: QueryEmbedder,
+        answer_generator: AnswerGenerator,
+    ) -> None:
+        self._settings = settings
+        self._retriever = retriever
+        self._query_embedder = query_embedder
+        self._answer_generator = answer_generator
+
+    def ask(self, question: str, top_k: int = 6) -> Answer:
+        if not question.strip():
+            raise ValueError("Question must not be empty")
+        if top_k < 1:
+            raise ValueError("top_k must be positive")
+
+        query_embedding = self._query_embedder.embed_query(question)
+        results = self._retriever.search_with_ids(question, query_embedding, top_k)
+        context = "\n\n---\n\n".join(
+            f"Chunk {result.chunk_id}\nFile: {result.source}\n{result.content}"
+            for result in results
+        )
+        text = self._answer_generator.generate_answer(
+            question,
+            context,
+            self._settings.context_length,
+            self._settings.max_output_tokens,
+        )
+        return Answer(
+            text=text,
+            sources=list(dict.fromkeys(result.source for result in results)),
+            chunk_ids=[result.chunk_id for result in results],
+        )
+
+
 def ask(
     question: str,
     settings: Settings,
@@ -100,27 +139,14 @@ def ask(
         settings.embedding_dimensions,
     )
     retriever = retriever or store
-
-    query_embedding = query_embedder.embed_query(question)
-    results = retriever.search_with_ids(question, query_embedding, top_k)
-    context = "\n\n---\n\n".join(
-        f"Chunk {chunk_id}\nFile: {source}\n{content}"
-        for chunk_id, source, content, _score in (
-            (result.chunk_id, result.source, result.content, result.score) for result in results
-        )
-    )
     answer_generator = answer_generator or OllamaAnswerGenerator(
         settings.ollama_host,
         settings.chat_model,
     )
-    text = answer_generator.generate_answer(
-        question,
-        context,
-        settings.context_length,
-        settings.max_output_tokens,
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=retriever,
+        query_embedder=query_embedder,
+        answer_generator=answer_generator,
     )
-    return Answer(
-        text=text,
-        sources=list(dict.fromkeys(result.source for result in results)),
-        chunk_ids=[result.chunk_id for result in results],
-    )
+    return pipeline.ask(question, top_k)

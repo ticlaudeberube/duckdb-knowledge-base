@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Protocol
 
 
@@ -20,6 +21,24 @@ class QueryEmbedder(Protocol):
 
 class DocumentEmbedder(Protocol):
     def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+
+
+class ChunkWriter(Protocol):
+    def replace_source(self, source: str): ...
+
+    def insert_chunks(self, rows: list[tuple[str, str, list[float]]]) -> None: ...
+
+    def reconcile_sources(self, retained_sources: set[str]) -> int: ...
+
+    def drop_vector_index(self) -> None: ...
+
+    def refresh_fts_index(self) -> None: ...
+
+    def create_vector_index(self) -> None: ...
+
+
+class DocumentExtractor(Protocol):
+    def extract(self, filepath: Path) -> str: ...
 
 
 class AnswerGenerator(Protocol):
