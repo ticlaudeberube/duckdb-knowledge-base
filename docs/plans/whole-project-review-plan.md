@@ -66,7 +66,8 @@ chat, conversation, contextualization, and second-hop work were added.
    Verified: CLI and Streamlit entry points now share a scoped `open_database`
    connection; `ChunkStore` and `ConversationStore` are non-owning when a shared
    connection is supplied, and a focused temporary-database test passes.
-9. **Milestone or follow-up owner:** Phase 1 connection and operational hardening.
+9. **Milestone or follow-up owner:** Roadmap Phase 2 (harden ingestion
+   correctness) for connection and operational hardening.
 
 #### F-006
 
@@ -87,7 +88,8 @@ chat, conversation, contextualization, and second-hop work were added.
 8. **Verification test:** Kill or fake-fail embedding at each batch boundary in a
    temporary database and assert the source set, chunk rows, FTS, and HNSW remain
    in the pre-run state.
-9. **Milestone or follow-up owner:** Phase 1 ingestion correctness.
+9. **Milestone or follow-up owner:** Roadmap Phase 2 (harden ingestion
+   correctness) for ingestion correctness.
 
 #### F-007
 
@@ -126,7 +128,8 @@ chat, conversation, contextualization, and second-hop work were added.
    tracked; validate the bind-mount target as a file.
 8. **Verification test:** Run Git tracked-file checks for direct and Docker database
    names plus WAL files, and test startup when the Docker database file is absent.
-9. **Milestone or follow-up owner:** Phase 1 security and operational hardening.
+9. **Milestone or follow-up owner:** Roadmap Phase 2 (harden ingestion
+   correctness) for security and operational hardening.
 
 #### F-009
 
@@ -149,7 +152,8 @@ chat, conversation, contextualization, and second-hop work were added.
    Verified: Ollama evidence-gap, rewriting, embedding, and answer providers now
    live in `providers.py`; `rag.py` retains orchestration and backward-compatible
    exports. Provider and pipeline tests pass offline.
-9. **Milestone or follow-up owner:** Phase 2 and Phase 3 maintainability work.
+9. **Milestone or follow-up owner:** Roadmap Phase 4 (harden batched embeddings)
+   and Phase 5 (improve retrieval evidence) maintainability work.
 
 #### F-010
 

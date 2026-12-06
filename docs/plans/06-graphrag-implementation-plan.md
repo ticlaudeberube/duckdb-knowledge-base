@@ -14,15 +14,41 @@ To ensure the solution runs reliably on local CPU hardware without breaking exis
 
 ---
 
-## 2. Database Schema & Migrations (`src/duckdb_knowledge_base/db.py`)
+## 2. Database Schema & Migrations (`src/duckdb_knowledge_base/store.py`)
 
 Extend database initialization and the `rebuild` command with entity-relationship tables, an HNSW vector index for entity lookup, and a `PROPERTY GRAPH` definition.
 
+> **Module note:** there is no `db.py` module. The schema lives in
+> `ChunkStore.__init__` in `src/duckdb_knowledge_base/store.py`, and
+> `database.py` owns only the connection lifecycle. The `PROPERTY GRAPH` DDL
+> must run on the same connection, after `vss` and `fts` are loaded.
+
+### duckpgq Availability (Verified)
+
+`duckpgq` is a **community extension**. It must be installed explicitly, and
+the SQL/PGQ grammar must be opted into:
+
 ```sql
--- 1. Load extension on every DB connection
 INSTALL duckpgq FROM community;
 LOAD duckpgq;
+SET active_grammar_extensions = ['duckpgq'];
+```
 
+> **Platform limitation (verified against DuckDB 2.0.1):** `duckpgq` is
+> published for `linux_amd64`, `linux_arm64`, `osx_arm64`, and `windows_amd64`,
+> but **not** for `osx_amd64` (Intel macOS). `INSTALL duckpgq FROM community`
+> returns HTTP 404 on that platform.
+>
+> This matters for this repository: the README recommends Docker on Intel
+> macOS, and the Docker image is `linux_amd64`, so the container path works. A
+> direct `uv` install on Intel macOS does **not**. Gate GraphRAG on a successful
+> extension load and fail with an actionable message rather than crashing at
+> query time.
+>
+> `duckpgq` also requires opting into the grammar starting with DuckDB v2.0,
+> so `SET active_grammar_extensions = ['duckpgq']` is mandatory, not optional.
+
+```sql
 -- 2. Entities (Nodes)
 CREATE TABLE IF NOT EXISTS kg_entities (
     entity_id VARCHAR PRIMARY KEY,
@@ -40,9 +66,15 @@ CREATE TABLE IF NOT EXISTS kg_relationships (
     target_id VARCHAR NOT NULL REFERENCES kg_entities(entity_id),
     relation_type VARCHAR NOT NULL, -- Normalized UPPER_SNAKE_CASE (e.g., DEPENDS_ON, AUTHORED_BY)
     evidence_text VARCHAR,
-    chunk_id VARCHAR NOT NULL,      -- Foreign key to existing chunks table
+    chunk_id BIGINT NOT NULL,      -- Foreign key to the existing chunks.id column
     weight FLOAT DEFAULT 1.0
 );
+```
+
+> **`chunk_id` must be `BIGINT`, not `VARCHAR`.** The existing `chunks` table
+> declares `id BIGINT PRIMARY KEY DEFAULT nextval('chunks_id_seq')`, and
+> `ChunkSearchResult.chunk_id` is an `int`. Using `VARCHAR` would break the
+> provenance link and require a lossy conversion.
 
 -- 4. Vector index on entity names + descriptions for fast query-time anchor matching
 CREATE INDEX IF NOT EXISTS kg_entities_hnsw_idx
@@ -86,12 +118,12 @@ EXTRACTION_SCHEMA = {
                     "name": {"type": "string"},
                     "type": {
                         "type": "string",
-                        "enum": ["PERSON", "ORG", "SYSTEM", "CONCEPT", "TOOL", "EVENT", "OTHER"]
+                        "enum": ["PERSON", "ORG", "SYSTEM", "CONCEPT", "TOOL", "EVENT", "OTHER"],
                     },
-                    "description": {"type": "string"}
+                    "description": {"type": "string"},
                 },
-                "required": ["name", "type", "description"]
-            }
+                "required": ["name", "type", "description"],
+            },
         },
         "relationships": {
             "type": "array",
@@ -101,13 +133,13 @@ EXTRACTION_SCHEMA = {
                     "source": {"type": "string"},
                     "target": {"type": "string"},
                     "relation": {"type": "string"},
-                    "evidence": {"type": "string"}
+                    "evidence": {"type": "string"},
                 },
-                "required": ["source", "target", "relation", "evidence"]
-            }
-        }
+                "required": ["source", "target", "relation", "evidence"],
+            },
+        },
     },
-    "required": ["entities", "relationships"]
+    "required": ["entities", "relationships"],
 }
 ```
 
@@ -117,22 +149,36 @@ EXTRACTION_SCHEMA = {
 Prevent duplicate nodes (e.g., `"DuckDB"`, `"DuckDB database"`, `"duckdb"`) before inserting into `kg_entities`:
 
 1. **Exact Lexical Match:** Normalize names via `name.strip().lower()`. If an exact match already exists in `kg_entities`, reuse its `entity_id`.
-2. **Semantic Merge:** Embed `f"search_document: {name} ({type}): {description}"` using `nomic-embed-text` (preserving Nomic's required task prefix) and compute `array_cosine_similarity` against `kg_entities`:
+2. **Semantic Merge:** Embed `f"{name} ({type}): {description}"` using `nomic-embed-text` (preserving Nomic's required task prefix) and compute `array_cosine_similarity` against `kg_entities`:
+   * Use `format_embedding_input(text, model, "document")` from
+     `src/duckdb_knowledge_base/embeddings.py` rather than hard-coding the
+     `search_document: ` prefix, so the prefix stays in one place.
    * If similarity `>= 0.92` (`RAG_GRAPH_SIMILARITY_THRESHOLD`) and `entity_type` matches, merge into the existing `entity_id`.
    * Otherwise, insert a new node into `kg_entities`.
 
 ---
 
-## 4. Hybrid Graph + Vector/FTS Retrieval (`src/duckdb_knowledge_base/retriever.py`)
+## 4. Hybrid Graph + Vector/FTS Retrieval (`src/duckdb_knowledge_base/store.py`)
+
+There is no `retriever.py` module. Hybrid retrieval is
+`ChunkStore.search_with_ids()` in `src/duckdb_knowledge_base/store.py`, and
+the graph stage must be orchestrated from `RAGPipeline.ask()` in
+`src/duckdb_knowledge_base/rag.py` so the graph candidates can be merged with
+the vector and BM25 candidates before the prompt is assembled.
 
 When `ask` or `chat` runs with `RAG_GRAPH_ENABLED=true`, execute graph retrieval alongside existing HNSW and BM25 searches.
 
 ### Step A: Anchor Node Lookup
-1. Embed the user query using Nomic's query prefix: `f"search_query: {query}"`.
+1. Embed the user query using Nomic's query prefix. Use `format_embedding_input(query, model, "query")` from `src/duckdb_knowledge_base/embeddings.py`, which applies `search_query: ` for Nomic models.
 2. Retrieve the top-`N` (`RAG_GRAPH_ANCHOR_K=5`) seed entities from `kg_entities` with cosine similarity `>= 0.65`.
 
 ### Step B: Multi-Hop Subgraph Traversal via SQL/PGQ
 Traverse 1-to-2 hop paths starting from anchor `entity_id`s using `GRAPH_TABLE`:
+
+> **`GRAPH_TABLE` requires the grammar opt-in.** Since DuckDB v2.0, every
+> connection issuing SQL/PGQ must run
+> `SET active_grammar_extensions = ['duckpgq']` after `LOAD duckpgq`,
+> otherwise the `GRAPH_TABLE` syntax is not recognised.
 
 ```sql
 SELECT DISTINCT
@@ -155,7 +201,7 @@ FROM GRAPH_TABLE (kb_graph
 LIMIT $max_edges;
 ```
 
-> **Fallback Note:** If variable-length path syntax (`{1,2}`) encounters edge-case issues in a specific DuckDB build, use a standard 2-step `WITH` CTE self-join on `kg_relationships` for identical deterministic results.
+> **Fallback Note:** If variable-length path syntax (`{1,2}`) encounters edge-case issues in a specific DuckDB build, use a standard 2-step `WITH` CTE self-join on `kg_relationships` for identical deterministic results. The CTE fallback also avoids the `duckpgq` platform limitation, so it is the more portable option for direct (non-Docker) installs.
 
 ### Step C: Context Assembly & Prompt Budgeting
 Respect the repo's context window limits (`OLLAMA_NUM_CTX=4096`, `RAG_PROMPT_CHARS_PER_TOKEN=4`):
@@ -183,11 +229,21 @@ RAG_GRAPH_MAX_EDGES=15
 RAG_GRAPH_SIMILARITY_THRESHOLD=0.92
 ```
 
+> These must also be added to the `Settings` dataclass and read in
+> `Settings.from_env()` in `src/duckdb_knowledge_base/config.py`, following the
+> existing `_bool_from_env` / `_positive_int_from_env` helpers. Remember to
+> mirror them in `compose.yaml` for both the `rag` and `web` services.
+
 ### B. CLI & MCP Additions
 * **CLI Inspection Commands:**
   * `uv run duckdb-knowledge-base graph-stats` — prints node count, edge count, and top connected entities.
   * `uv run duckdb-knowledge-base graph-neighbors "<entity>"` — inspects 1-hop neighbors for debugging extraction quality.
 * **MCP Tool (`mcp.json`):** Expose `search_knowledge_graph(entity_query: str, hops: int = 1)` returning structured JSON triples and source `chunk_id`s.
+
+> The `graph-stats` and `graph-neighbors` subcommands do not exist yet. Register
+> them in `build_parser()` in `src/duckdb_knowledge_base/cli.py`. The MCP tool
+> belongs to the server built in plan 05, not to the current
+> `mcp-server-motherduck` configuration.
 
 ### C. Verification & Benchmarking Sequence
 1. **Unit Tests (`tests/test_graph.py`):** Mock Ollama structured JSON responses to verify entity deduplication, `chunk_id` foreign-key provenance, and `rebuild --yes` cleanup.
@@ -201,7 +257,12 @@ RAG_GRAPH_SIMILARITY_THRESHOLD=0.92
 
 ## 6. Recommended Implementation Milestones
 
-1. **Milestone 1:** Add `kg_entities` and `kg_relationships` DDL, `duckpgq` initialization, `Dockerfile` pre-install, and `graph-stats` CLI command.
+1. **Milestone 1:** Add `kg_entities` and `kg_relationships` DDL, `duckpgq` initialization (including `SET active_grammar_extensions`), `Dockerfile` pre-install, and `graph-stats` CLI command.
 2. **Milestone 2:** Implement `graph_ingest.py` with Ollama structured JSON extraction and two-stage entity resolution.
-3. **Milestone 3:** Integrate subgraph traversal, RRF chunk boosting, and `Knowledge Graph Relationships` prompt formatting into `retriever.py`.
+3. **Milestone 3:** Integrate subgraph traversal, RRF chunk boosting, and `Knowledge Graph Relationships` prompt formatting into `store.py` and `rag.py`.
 4. **Milestone 4:** Add Streamlit sidebar toggle, MCP tool endpoint, unit tests, and run `evaluate-multi-hop` benchmarks.
+
+> **Prerequisites:** this plan depends on the evaluated RRF retrieval path
+> (efficiency plan, Phase 3) for the chunk-boosting merge, and it needs a
+> working `duckpgq` install. On Intel macOS a direct `uv` install cannot load
+> `duckpgq`; use the Docker path or the CTE traversal fallback.

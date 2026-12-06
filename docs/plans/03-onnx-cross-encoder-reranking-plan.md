@@ -23,15 +23,32 @@ dependencies = [
 ]
 ```
 
+> **Version note:** `fastembed` 0.4.0 already supports `BAAI/bge-reranker-base`
+> and `Xenova/ms-marco-MiniLM-L-6-v2` in `TextCrossEncoder`, so `>=0.4.0` is
+> sufficient. Newer releases (0.9.x) add more models but also raise the
+> Python floor; pin the version that the image is tested against.
+>
+> `fastembed` pulls in `onnxruntime`, `tokenizers`, and `huggingface-hub`.
+> It does **not** pull in PyTorch, which is the main size benefit claimed here.
+
 ### `Dockerfile`
 Pre-download the ONNX model weights during `docker build` so container runs never stall downloading from Hugging Face:
 ```dockerfile
 RUN python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; TextCrossEncoder(model_name='BAAI/bge-reranker-base')"
 ```
 
+> The Dockerfile currently runs `uv sync --frozen`, which requires `uv.lock` to
+> be regenerated after adding the dependency. Set `FASTEMBED_CACHE_PATH` to the
+> `docling_cache` volume if the model should be cached between builds.
+
 ---
 
-## 3. Retrieval Pipeline Integration (`src/duckdb_knowledge_base/retriever.py`)
+## 3. Retrieval Pipeline Integration (`src/duckdb_knowledge_base/store.py`)
+
+There is no `retriever.py` module in this repository. Hybrid retrieval lives in
+`ChunkStore.search_with_ids()` in `src/duckdb_knowledge_base/store.py`, and
+`ChunkRetrieverAdapter` in the same file is what `RAGPipeline` depends on via
+the `ChunkRetriever` protocol.
 
 ### Step A: Lazy Singleton Reranker Loader
 Initialize `TextCrossEncoder` once per process (Streamlit session or CLI run) to avoid reloading the ONNX session per query:
@@ -39,6 +56,7 @@ Initialize `TextCrossEncoder` once per process (Streamlit session or CLI run) to
 ```python
 from functools import lru_cache
 from fastembed.rerank.cross_encoder import TextCrossEncoder
+
 
 @lru_cache(maxsize=1)
 def get_reranker(model_name: str) -> TextCrossEncoder:
@@ -50,13 +68,26 @@ def get_reranker(model_name: str) -> TextCrossEncoder:
 2. **Stage 2 (Cross-Encoder Scoring):** If `RAG_RERANK_ENABLED=true`:
    ```python
    reranker = get_reranker(config.rerank_model)
-   passages = [c.text for c in candidates]
+   passages = [c.content for c in candidates]
+   # rerank() yields one score per document, in the same order as the input.
    scores = list(reranker.rerank(query, passages))
-   for candidate, score in zip(candidates, scores):
+   for candidate, score in zip(candidates, scores, strict=True):
        candidate.rerank_score = float(score)
    candidates.sort(key=lambda c: c.rerank_score, reverse=True)
    ```
 3. **Stage 3 (Threshold & Top-K Cut):** Optionally filter out candidates below `RAG_RERANK_MIN_SCORE` (e.g., `-2.0` logits or normalized threshold) and slice `[:RAG_TOP_K]`.
+
+> **`rerank()` returns floats, not dicts.** In `fastembed` 0.4.0 and later,
+> `TextCrossEncoder.rerank(query, documents)` yields an iterable of floats, one
+> per input document, in input order. Do not expect a `{"score": ...}` list.
+>
+> `ChunkSearchResult` is a frozen dataclass with fields `chunk_id`, `source`,
+> `content`, and `score`. Either add a `rerank_score` field or wrap the
+> candidates in a new dataclass before sorting; a frozen dataclass cannot be
+> mutated in place.
+>
+> The rerank stage must run inside `RAGPipeline.ask()`, after
+> `self._retriever.search_with_ids(...)` and before the context assembly.
 
 ---
 

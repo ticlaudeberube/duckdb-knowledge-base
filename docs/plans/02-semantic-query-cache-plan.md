@@ -12,7 +12,12 @@
 
 ---
 
-## 2. Database Schema (`src/duckdb_knowledge_base/db.py`)
+## 2. Database Schema (`src/duckdb_knowledge_base/store.py`)
+
+The schema is created in `ChunkStore.__init__` in
+`src/duckdb_knowledge_base/store.py` (there is no `db.py` module in this
+repository). Add the cache table there, or in a dedicated `cache.py` store that
+takes the shared connection:
 
 ```sql
 CREATE TABLE IF NOT EXISTS semantic_cache (
@@ -33,20 +38,34 @@ CREATE INDEX IF NOT EXISTS semantic_cache_hnsw_idx
 ON semantic_cache USING HNSW (query_embedding) WITH (metric = 'cosine');
 ```
 
+> The cache table needs the `vss` extension for its HNSW index. `ChunkStore`
+> already loads `vss` and `fts` in its constructor, so share that connection
+> instead of opening a second one (DuckDB allows only one writer per process).
+
 ---
 
 ## 3. Cache Lookup & Write Flow (`src/duckdb_knowledge_base/cache.py`)
 
 ### Step A: Compute `corpus_version`
+Derive the version from index state that actually changes on ingest. The
+current schema stores `embedding_dimensions` and `embedding_model` in
+`rag_metadata`, but the `chunks` table has no timestamp column, so
+`MAX(ingested_at)` over `chunks` is not expressible today. Use the
+`indexed_documents` table from plan 01:
+
 ```python
 def get_corpus_version(con) -> str:
     row = con.execute("""
         SELECT COALESCE(CAST(COUNT(*) AS VARCHAR), '0') || ':' ||
-               COALESCE(CAST(MAX(ingested_at) AS VARCHAR), 'none')
-        FROM chunks
+               COALESCE(CAST(MAX(indexed_at) AS VARCHAR), 'none')
+        FROM indexed_documents
     """).fetchone()
     return row[0]
 ```
+
+> **Dependency:** this requires plan 01 (`indexed_documents`) to land first, or
+> an explicit `corpus_version` value stored in the existing `rag_metadata`
+> table and updated on every successful ingest.
 
 ### Step B: Lookup Before LLM Generation
 1. Embed incoming standalone query with `search_query: <query>`.

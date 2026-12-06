@@ -11,7 +11,11 @@
 
 ---
 
-## 2. Database Schema (`src/duckdb_knowledge_base/db.py`)
+## 2. Database Schema (`src/duckdb_knowledge_base/store.py`)
+
+The schema is created in `ChunkStore.__init__` in
+`src/duckdb_knowledge_base/store.py` (there is no `db.py` module in this
+repository).
 
 ```sql
 -- 1. Parent Chunks (LLM Context Units - ~1,500 chars)
@@ -40,9 +44,22 @@ ON child_chunks USING HNSW (embedding) WITH (metric = 'cosine');
 ```
 *(Rebuild DuckDB FTS index over `child_chunks(child_id, contextual_text)`.)*
 
+> **Schema note:** the existing `chunks` table uses `source` (the absolute
+> resolved path) as its stable key, not `doc_id`/`source_path`. Keep the
+> parent/child tables consistent with that convention, or add an explicit
+> `doc_id` mapping table. Do not silently introduce a third identifier scheme.
+>
+> `embedding FLOAT[768]` must match `EMBEDDING_DIMENSIONS`. The current
+> `ChunkStore` takes the dimension as a constructor argument and validates it
+> against `rag_metadata`, so the parent/child tables need the same treatment.
+
 ---
 
 ## 3. Hierarchical Splitter Pipeline (`src/duckdb_knowledge_base/chunking.py`)
+
+`chunking.py` currently exposes a single function, `chunk_text(text, chunk_size,
+overlap)`, which slices by character count and does not detect structure. Add
+`HierarchicalChunker` alongside it, keeping the flat function for comparison.
 
 ### Step A: Structure-Aware Parent Splitting
 * For Markdown/DOCX/Docling output: split along section headings (`#`, `##`, `###`) first, then enforce `RAG_PARENT_CHUNK_SIZE=1500` with `200`-char overlap.
@@ -57,17 +74,29 @@ def format_contextual_child(filename: str, section: str | None, child_text: str)
         header += f" | Section: {section}"
     return f"{header}\n{child_text}"
 ```
-Embed `f"search_document: {contextual_text}"` with `nomic-embed-text`.
+
+Embed the contextual text with `nomic-embed-text`. Do not hand-build the task
+prefix: reuse `format_embedding_input(text, model, "document")` from
+`src/duckdb_knowledge_base/embeddings.py`, which already applies
+`search_document: ` for Nomic models.
 
 ---
 
-## 4. Retrieval Deduplication (`src/duckdb_knowledge_base/retriever.py`)
+## 4. Retrieval Deduplication (`src/duckdb_knowledge_base/store.py`)
+
+There is no `retriever.py` module. Hybrid retrieval is
+`ChunkStore.search_with_ids()` in `src/duckdb_knowledge_base/store.py`.
 
 1. **Search on Children:** Run HNSW vector search + BM25 keyword search on `child_chunks` to retrieve top `RAG_TOP_K * 4` child matches.
 2. **Map & Deduplicate to Parents:** Group matched `child_id`s by `parent_id`:
    * Score each `parent_id` by the highest child RRF score (plus a small bonus if multiple children from the same parent matched).
    * Select top `RAG_TOP_K` unique `parent_chunks` to place into the LLM prompt.
 3. **Preserve Citations:** Pass `source_path`, `section_title`, and `page_number` into the final prompt citation formatter.
+
+> `RAGPipeline.ask()` builds the prompt context inline and `Answer.sources`
+> currently holds only source paths. Extending the citation metadata requires
+> carrying `chunk_id` and section metadata through `ChunkSearchResult` and
+> `Answer`, which the `ChunkRetriever` and `AnswerGenerator` protocols define.
 
 ---
 

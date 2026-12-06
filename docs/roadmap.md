@@ -5,6 +5,9 @@ priorities. It prioritizes correctness and evidence quality before increasing
 complexity or enabling optional model-call features. There are no calendar
 dates; each phase starts when its prerequisites and exit criteria are met.
 
+Measurement is a first-class phase: profiling, telemetry, and A/B comparison
+tooling are delivered before the feature upgrades that they are used to judge.
+
 ## Implementation status
 
 The following MVP and review work is implemented:
@@ -40,6 +43,10 @@ The following efficiency work remains:
 
 The following measurement work also remains:
 
+- stage-level telemetry for ingestion and retrieval, plus DuckDB memory and
+  database-file footprint capture;
+- a `benchmark-diff` command that compares two evaluation runs;
+- recorded per-upgrade latency and memory guardrails against the fixed corpus;
 - broaden the evaluation corpus with representative, source-verified questions;
 - manually review per-case answers and evidence for unsupported claims;
 - establish quality and latency gates before enabling optional retrieval stages
@@ -55,12 +62,19 @@ The numbered implementation plans define the proposed sequence:
 4. [Parent-child contextual chunking](./plans/04-parent-child-contextual-chunking-plan.md)
 5. [MCP server and Streamlit citation UX](./plans/05-mcp-server-and-streamlit-ux-plan.md)
 6. [GraphRAG implementation](./plans/06-graphrag-implementation-plan.md)
+7. [Profiling and A/B benchmarking](./plans/07-profiling-and-benchmarking-plan.md)
+
+Plan 07 is delivered first even though it is numbered last: it supplies the
+telemetry, baseline artifacts, and comparison tooling that every other plan is
+measured against.
 
 For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
 For multi-turn chat implementation details, see the
 [multi-hop chat plan](./plans/multi-hop-chat-plan.md).
 For efficiency sequencing and implementation checks, see the
 [efficiency plan](./plans/efficiency-plan.md).
+For the A/B comparison workflow and per-upgrade latency and memory guardrails,
+see the [profiling and benchmarking plan](./plans/07-profiling-and-benchmarking-plan.md).
 
 ## Phase 0: establish the baseline
 
@@ -74,7 +88,38 @@ For efficiency sequencing and implementation checks, see the
 **Exit:** current behavior and supported runtime matrix are documented, and
 baseline checks are repeatable.
 
-## Phase 1: harden ingestion correctness
+## Phase 1: instrument ingestion and retrieval
+
+- Add a stage-level telemetry collector with consistent stage names for
+  ingestion (`parse`, `chunk`, `embed`, `duckdb_write`) and retrieval
+  (`cache_lookup`, `query_embed`, `vector_fts`, `rerank`, `llm_generate`).
+- Capture DuckDB memory usage and database-file size per run.
+- Emit telemetry and active feature-flag metadata in the `evaluate-multi-hop`
+  and `evaluate-chat` JSON reports so each artifact is self-describing.
+- Add a `benchmark-diff` command that compares two evaluation reports and
+  prints a Markdown delta table for score, latency, and memory metrics.
+- Record a clean baseline report with all optional features disabled and a
+  pinned chat model, temperature, and top-k setting.
+- Follow [plan 07](./plans/07-profiling-and-benchmarking-plan.md); this phase
+  must land before the feature upgrades that it measures.
+
+The guardrails below are the acceptance budget for each later upgrade. Compare
+each candidate run against the Phase 1 baseline with `benchmark-diff`, and keep
+an upgrade only when it meets its latency, memory, and quality budget.
+
+| Upgrade | Latency budget | Memory or disk budget | Quality gate |
+| :--- | :--- | :--- | :--- |
+| Incremental SHA-256 ingestion | Over 90% less work on unchanged re-ingest | No net growth for unchanged files | Full chunk and document row parity |
+| Semantic query cache | Under 50 ms total latency on cache hits | Under 50 MB extra index size | No false-positive answers at the similarity threshold |
+| ONNX cross-encoder reranking | Rerank stage under 250 ms for 24 candidates | Under 350 MB resident memory overhead | Positive delta on mean score or Recall@6 |
+| Parent-child chunking | Query embedding time unchanged | Under 1.5x database file size | Fewer truncated multi-sentence answers |
+| GraphRAG | Graph traversal under 100 ms | Total memory below `DUCKDB_MEMORY_LIMIT` | Positive delta on multi-hop corpus accuracy |
+
+**Exit:** ingestion and retrieval runs emit stage timings and footprint data,
+two evaluation reports can be compared with one command, and a recorded
+baseline exists for the fixed corpus.
+
+## Phase 2: harden ingestion correctness
 
 - Verify the existing staged replacement behavior under extraction, embedding,
   FTS, and HNSW failures.
@@ -89,7 +134,7 @@ baseline checks are repeatable.
 
 **Exit:** failure cases are explicit, recoverable, and covered by tests.
 
-## Phase 2: incrementally ingest unchanged files
+## Phase 3: incrementally ingest unchanged files
 
 - Add SHA-256 and file metadata tracking for successfully indexed sources.
 - Classify supported files as unchanged, new, modified, or deleted.
@@ -99,11 +144,13 @@ baseline checks are repeatable.
 - Detect file changes that occur during extraction or replacement.
 - Follow [plan 01](./plans/01-incremental-sha256-ingestion-plan.md), keeping
   chunk and source replacement atomic.
+- Measure the re-ingest path against the Phase 1 baseline and confirm the
+  unchanged-file latency and footprint budget.
 
 **Exit:** repeated ingestion performs no extraction, embedding, or index rebuild
 work; modified and deleted files change only their own source state.
 
-## Phase 3: harden batched embeddings
+## Phase 4: harden batched embeddings
 
 - Consolidate ingestion onto `DocumentEmbedder.embed_documents()`.
 - Retain one Ollama adapter for document batching and dimension validation.
@@ -114,12 +161,14 @@ work; modified and deleted files change only their own source state.
 **Exit:** document and query embedding use consistent protocols and all batching
 behavior is covered with offline fakes.
 
-## Phase 4: improve retrieval evidence
+## Phase 5: improve retrieval evidence
 
 - Replace the weighted normalized hybrid score with reciprocal-rank fusion.
 - Deduplicate by stable chunk ID and preserve vector-only or keyword-only
   matches.
 - Evaluate RRF with the fixed corpus before adding a relevance threshold.
+- Compare the RRF run against the Phase 1 baseline with `benchmark-diff` and
+  keep the change only when grounding does not regress.
 - Keep context assembly and truncation centralized in the RAG pipeline.
 - Account for system text, history, question, context, and generated output
   tokens within `OLLAMA_NUM_CTX`.
@@ -130,7 +179,7 @@ behavior is covered with offline fakes.
 **Exit:** retrieval changes improve or preserve answer grounding and source
 relevance; added complexity has measured value.
 
-## Phase 5: add a semantic query cache
+## Phase 6: add a semantic query cache
 
 - Add a bounded semantic cache for stateless questions and standalone rewritten
   chat queries; do not cache follow-up questions that depend on chat history.
@@ -140,11 +189,13 @@ relevance; added complexity has measured value.
 - Keep cache behavior observable and bypassable, and compare quality and
   latency with caching off and on.
 - Follow [plan 02](./plans/02-semantic-query-cache-plan.md).
+- Confirm the cache-hit latency budget and that no stale or semantically
+  mismatched answer is served.
 
 **Exit:** cache hits never serve stale answers or citations, and measured
 latency improvements justify enabling the feature.
 
-## Phase 6: evaluate local cross-encoder reranking
+## Phase 7: evaluate local cross-encoder reranking
 
 - Add an optional CPU-friendly ONNX cross-encoder after hybrid candidate
   retrieval and evaluated RRF.
@@ -153,11 +204,13 @@ latency improvements justify enabling the feature.
 - Test deterministically with a fake reranker; benchmark actual model loading
   and scoring separately.
 - Follow [plan 03](./plans/03-onnx-cross-encoder-reranking-plan.md).
+- Confirm the rerank-stage latency and resident-memory budget, and keep the
+  feature disabled when the quality delta is not positive.
 
 **Exit:** reranking improves or preserves answer evidence quality within the
 measured latency and resource budget.
 
-## Phase 7: add parent-child contextual chunking
+## Phase 8: add parent-child contextual chunking
 
 - Replace flat chunks with small search children mapped to bounded parent
   context units; preserve reliable document, section, and page context.
@@ -167,11 +220,13 @@ measured latency and resource budget.
   require a safe rebuild when it changes, and preserve source/chunk provenance.
 - Compare both strategies on retrieval quality, answer grounding, and latency.
 - Follow [plan 04](./plans/04-parent-child-contextual-chunking-plan.md).
+- Confirm the database-size and query-embedding budgets, and keep the flat
+  strategy when the parent-child strategy does not improve the corpus.
 
 **Exit:** the parent-child strategy improves retrieval and answer context on
 the evaluation corpus without losing provenance or breaking rebuild behavior.
 
-## Phase 8: deliver conversation-aware single-hop chat
+## Phase 9: deliver conversation-aware single-hop chat
 
 - Persist bounded recent history through the dedicated conversation store.
 - Use shared `ChatService` behavior for CLI and Streamlit.
@@ -181,7 +236,7 @@ the evaluation corpus without losing provenance or breaking rebuild behavior.
 **Exit:** sessions persist across reruns/restarts, tests pass, and the
 single-hop conversation flow does not regress groundedness or overflow context.
 
-## Phase 9: stream answers and add diagnostics
+## Phase 10: stream answers and add diagnostics
 
 - Add narrow Ollama answer-streaming protocols and fake-provider tests.
 - Stream answers in Streamlit only after retrieval finishes.
@@ -193,7 +248,7 @@ single-hop conversation flow does not regress groundedness or overflow context.
 **Exit:** streaming is observable and testable, and operators can diagnose
 index and Ollama state without modifying the database.
 
-## Phase 10: expand MCP tools and citation UX
+## Phase 11: expand MCP tools and citation UX
 
 - Expose focused search, answer, document-listing, chunk-inspection, and note
   ingestion tools through the local MCP server.
@@ -206,7 +261,7 @@ index and Ollama state without modifying the database.
 **Exit:** MCP tools return validated, provenance-rich results, and the UI
 exposes reliable citations without duplicating retrieval logic.
 
-## Phase 11: evaluate rewriting and a second retrieval hop
+## Phase 12: evaluate rewriting and a second retrieval hop
 
 - Evaluate `RAG_REWRITE_ENABLED` with `evaluate-chat`, which isolates query
   contextualization from second-hop behavior.
@@ -216,17 +271,24 @@ exposes reliable citations without duplicating retrieval logic.
   demonstrates a quality benefit at acceptable latency.
 - Review per-case answers and evidence; automatic answer-term matching is only
   a lexical smoke check, not an unsupported-claim judge.
+- Compare the rewritten and second-hop runs against the Phase 1 baseline with
+  `benchmark-diff` before keeping either stage enabled.
 
 **Exit:** each enabled capability meets quality and stopping-rule gates; remove
 or keep disabled any capability that fails them.
 
-## Phase 12: evaluate gated GraphRAG
+## Phase 13: evaluate gated GraphRAG
 
 GraphRAG is proposed work, not an implemented capability. Keep it disabled by
 default and do not make standard ingestion or retrieval depend on it.
 
 - Validate `duckpgq` availability and supported DuckDB/Docker behavior before
   committing to the property-graph design or adding runtime dependencies.
+  `duckpgq` is a community extension that requires
+  `INSTALL duckpgq FROM community`, `LOAD duckpgq`, and
+  `SET active_grammar_extensions = ['duckpgq']`; it is not published for
+  `osx_amd64` (Intel macOS), so the Docker path or the CTE traversal fallback
+  is required there.
 - Define graph entity and relationship storage with correct chunk-ID types,
   source provenance, and transactional replacement/deletion behavior.
 - Add constrained structured extraction and entity resolution behind
@@ -241,18 +303,23 @@ default and do not make standard ingestion or retrieval depend on it.
   and resource use.
 - Follow [plan 06](./plans/06-graphrag-implementation-plan.md); it depends on
   stable source lifecycle handling and the evaluated RRF retrieval path.
+- Confirm the graph-traversal latency budget and total memory use, and compare
+  all three configurations with `benchmark-diff` against the Phase 1 baseline.
 
 **Exit:** the extension and lifecycle behavior are reliable, graph evidence
 retains valid chunk provenance, and evaluation shows a measurable quality
 benefit at acceptable cost. Otherwise keep GraphRAG disabled or defer it.
 
-## Phase 13: polish and maintain
+## Phase 14: polish and maintain
 
 - Add session selection or lifecycle controls only when usage requires them.
 - Optimize measured bottlenecks rather than speculative ones.
 - Keep README, architecture, configuration examples, and CLI help consistent.
 - Repeat the evaluation suite after changes to models, embeddings, chunking, or
-  ranking.
+  ranking, and refresh the recorded baseline when the measurement setup
+  changes.
+- Keep the Phase 1 baseline and benchmark artifacts current so later
+  comparisons stay meaningful.
 
 **Exit:** user-facing behavior and operational expectations are documented and
 remain verifiable.

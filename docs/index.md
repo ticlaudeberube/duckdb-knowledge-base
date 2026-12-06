@@ -20,3 +20,5 @@ Start here for the DuckDB Knowledge Base documentation.
   scope and review/reporting process.
 - [Multi-turn chat and multi-hop RAG](./plans/multi-hop-chat-plan.md) — scoped
   design and staged implementation plan.
+- [Profiling and A/B benchmarking](./plans/07-profiling-and-benchmarking-plan.md)
+  — stage telemetry, benchmark comparison, and per-upgrade guardrails.

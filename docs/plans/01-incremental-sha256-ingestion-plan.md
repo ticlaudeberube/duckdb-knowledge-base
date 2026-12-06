@@ -12,33 +12,59 @@
 
 ---
 
-## 2. Database Schema (`src/duckdb_knowledge_base/db.py`)
+## 2. Database Schema (`src/duckdb_knowledge_base/store.py`)
+
+The schema lives in `ChunkStore.__init__` in
+`src/duckdb_knowledge_base/store.py` (there is no `db.py` module in this
+repository; `database.py` only owns the connection lifecycle). The existing
+`chunks` table is:
 
 ```sql
-CREATE TABLE IF NOT EXISTS documents (
-    doc_id VARCHAR PRIMARY KEY,
-    source_path VARCHAR UNIQUE NOT NULL,
-    sha256_hash VARCHAR NOT NULL,
-    file_size BIGINT NOT NULL,
-    mtime_ns BIGINT NOT NULL,
-    chunk_count INTEGER DEFAULT 0,
-    ingested_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+CREATE TABLE IF NOT EXISTS chunks (
+    id BIGINT PRIMARY KEY DEFAULT nextval('chunks_id_seq'),
+    source VARCHAR NOT NULL,
+    content VARCHAR NOT NULL,
+    embedding FLOAT[768] NOT NULL
 );
-
--- Ensure chunks table references doc_id for deterministic cleanup
--- ALTER TABLE chunks ADD COLUMN IF NOT EXISTS doc_id VARCHAR;
 ```
+
+Add the document-metadata table next to it, in the same `ChunkStore`
+constructor, and record it in `rag_metadata` alongside `embedding_dimensions`
+and `embedding_model`:
+
+```sql
+CREATE TABLE IF NOT EXISTS indexed_documents (
+    source VARCHAR PRIMARY KEY,
+    sha256_hash VARCHAR NOT NULL,
+    mtime_ns BIGINT NOT NULL,
+    chunk_count INTEGER NOT NULL,
+    indexed_at TIMESTAMP NOT NULL
+);
+```
+
+> **Do not add a `doc_id` column to `chunks`.** The existing `chunks.source`
+> column already holds the absolute resolved path and is the stable key used by
+> `replace_source`, `replace_folder`, and `reconcile_sources`. Introducing a
+> second identifier would duplicate state and require a migration.
 
 ---
 
-## 3. Ingestion Sync Algorithm (`src/duckdb_knowledge_base/ingest.py`)
+## 3. Ingestion Sync Algorithm (`src/duckdb_knowledge_base/ingestion.py`)
+
+The module is `ingestion.py`, not `ingest.py`. `ingest_folder()` is the entry
+point and already classifies the folder against the current index through
+`ChunkStore.replace_folder(replacements, retained_sources)`.
 
 ### Step A: Scan & Classify Files
 Walk `RAG_INGEST_DIR` for supported extensions (`.pdf`, `.docx`, `.md`, `.txt`, `.png`, `.jpg`) and classify each file into one of four states:
-1. **`UNCHANGED`:** `source_path` exists in `documents` AND (`file_size`, `mtime_ns`) match (or `sha256_hash` matches). -> **Skip.**
-2. **`NEW`:** `source_path` not in `documents`. -> **Parse, chunk, embed, insert.**
-3. **`MODIFIED`:** `source_path` exists in `documents` AND `sha256_hash` differs. -> **Delete old chunks/edges, re-ingest, update `documents` row.**
-4. **`DELETED`:** `source_path` exists in `documents` AND is missing on disk (unless `--keep-missing` flag is passed). -> **Purge chunks, edges, and `documents` row.**
+1. **`UNCHANGED`:** `source_path` exists in `indexed_documents` AND (`file_size`, `mtime_ns`) match (or `sha256_hash` matches). -> **Skip.**
+2. **`NEW`:** `source_path` not in `indexed_documents`. -> **Parse, chunk, embed, insert.**
+3. **`MODIFIED`:** `source_path` exists in `indexed_documents` AND `sha256_hash` differs. -> **Delete old chunks/edges, re-ingest, update `indexed_documents` row.**
+4. **`DELETED`:** `source_path` exists in `indexed_documents` AND is missing on disk (unless `--keep-missing` flag is passed). -> **Purge chunks, edges, and `indexed_documents` row.**
+
+> `SUPPORTED_EXTENSIONS` in `ingestion.py` is the single source of truth for
+> supported file types. Reuse it instead of restating the list, so the CLI,
+> Streamlit uploader, and ingestion stay in sync.
 
 ### Step B: Transactional Per-Document Upsert
 Wrap each document's ingestion in a DuckDB transaction (`BEGIN TRANSACTION; ... COMMIT;`) so an interrupted run (e.g., Ctrl+C or Ollama timeout) never leaves half-indexed documents marked as complete.
@@ -46,6 +72,7 @@ Wrap each document's ingestion in a DuckDB transaction (`BEGIN TRANSACTION; ... 
 ```python
 import hashlib
 from pathlib import Path
+
 
 def compute_sha256(file_path: Path) -> str:
     h = hashlib.sha256()
@@ -57,7 +84,11 @@ def compute_sha256(file_path: Path) -> str:
 
 ### Step C: Index Maintenance
 * **FTS Index:** Rebuild DuckDB FTS index once at the end of the `ingest` batch if `new_count + modified_count + deleted_count > 0`.
-* **HNSW Index:** DuckDB updates HNSW indexes incrementally on insert/delete; run `PRAGMA compact_hnsw_index(...)` or periodic `rebuild` only when `deleted_count` exceeds 20% of total chunks.
+* **HNSW Index:** DuckDB updates HNSW indexes incrementally on insert/delete; run `PRAGMA hnsw_compact_index('chunks_hnsw_idx')` or periodic `rebuild` only when `deleted_count` exceeds 20% of total chunks.
+
+> **Verified pragma name:** the HNSW compaction pragma is
+> `hnsw_compact_index`, not `compact_hnsw_index`. The `vss` extension must be
+> loaded first, which `ChunkStore.__init__` already does.
 
 ---
 
@@ -74,9 +105,15 @@ RAG_PRUNE_DELETED_FILES=true
 * `uv run duckdb-knowledge-base ingest --force` — Re-ingests all files regardless of hash.
 * `uv run duckdb-knowledge-base status` — Lists indexed files, timestamps, and chunk counts.
 
+> The `ingest` subcommand currently takes only an optional positional `folder`
+> argument (see `build_parser()` in `src/duckdb_knowledge_base/cli.py`). Adding
+> `--force` and `--keep-missing` requires new arguments there. `status` is a new
+> subcommand; note that `ChunkStore.stats()` already returns
+> `(chunk_count, source_count)` and can back its summary line.
+
 ---
 
 ## 5. Verification Milestones
-1. **Milestone 1:** Add `documents` table migration and SHA-256 helper.
-2. **Milestone 2:** Implement `NEW / MODIFIED / UNCHANGED / DELETED` diffing and transactional chunk replacement.
+1. **Milestone 1:** Add the `indexed_documents` table in `ChunkStore` and the SHA-256 helper.
+2. **Milestone 2:** Implement `NEW / MODIFIED / UNCHANGED / DELETED` diffing and transactional chunk replacement in `ingest_folder()`.
 3. **Milestone 3:** Add pytest suite covering file edit, file rename, file deletion, and interrupted-transaction rollback.

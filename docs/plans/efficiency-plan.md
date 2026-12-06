@@ -1,6 +1,6 @@
 # Implementation Plan: DuckDB Knowledge Base Efficiency Upgrades
 
-> **Execution Rules:** Follow `.agents/skills/architecture-standards/SKILL.md`, `.agents/skills/duckdb-rag-storage/SKILL.md`, `.agents/skills/document-ingestion/SKILL.md`, and `.agents/skills/pytest-testing-standards/SKILL.md` across every phase.
+> **Execution Rules:** Follow `.agents/architecture-standards/SKILL.md`, `.agents/duck-db-rag-storage/SKILL.md`, `.agents/document-ingestion/SKILL.md`, `.agents/pytest-testing-standards/SKILL.md`, and `.agents/docker-and-ollama-ops/SKILL.md` across every phase.
 > **Verification Gate (Run after every phase):** `uv run pytest && uv run ruff check . && uv run ruff format --check .`
 
 ---
@@ -14,10 +14,11 @@
 ## Phase 1: SHA-256 Incremental Ingestion & Pruning
 **Goal:** Eliminate redundant OCR (Docling / Apple Vision) and embedding calls for unchanged files.
 
-- [ ] **1.1 Schema & Metadata Store (`duckdb-rag-storage`)**
-  - Add an internal `indexed_documents` table (`source VARCHAR PRIMARY KEY`, `sha256_hash VARCHAR NOT NULL`, `mtime_ns BIGINT NOT NULL`, `chunk_count INTEGER NOT NULL`, `indexed_at TIMESTAMP NOT NULL`) in `rag.duckdb`.
-  - Use the existing absolute `source` convention as the stable chunk/document key; do not add a duplicate foreign-key schema without a migration need.
+- [ ] **1.1 Schema & Metadata Store (`duck-db-rag-storage`)**
+  - Add an internal `indexed_documents` table (`source VARCHAR PRIMARY KEY`, `sha256_hash VARCHAR NOT NULL`, `mtime_ns BIGINT NOT NULL`, `chunk_count INTEGER NOT NULL`, `indexed_at TIMESTAMP NOT NULL`) in `rag.duckdb`. Create it in `ChunkStore.__init__` in `src/duckdb_knowledge_base/store.py`, alongside the existing `chunks` and `rag_metadata` tables.
+  - Use the existing absolute `source` convention as the stable chunk/document key; do not add a duplicate foreign-key schema without a migration need. The `chunks` table has no `doc_id` column and should not gain one.
   - Update the table and chunks atomically when replacing or deleting a source. Retain failed-source chunks and mark only successful, extracted sources as indexed.
+  - Note that `ChunkStore.__init__` currently creates tables and indexes with `IF NOT EXISTS`, so adding `indexed_documents` is backward compatible with existing databases.
 - [ ] **1.2 File Hashing & Diff Engine (`document-ingestion`, `architecture-standards`)**
   - Compute SHA-256 only for supported candidate files before extraction.
   - Reuse the existing staged full-folder replacement path, but classify each source as `unchanged`, `new`, `modified`, or `deleted`.
@@ -43,6 +44,7 @@
   - Existing adapters validate returned counts and `EMBEDDING_DIMENSIONS`.
 - [ ] **2.3 Remove Duplicate Embedding Paths**
   - Consolidate ingestion onto `DocumentEmbedder.embed_documents()` instead of retaining fallback loops in `ingestion.py`.
+  - `ingestion.py` currently has **two** inline batching loops in `ingest_folder()` (one for the folder-replace path, one for the legacy path) plus `_embed_and_store_sources()`, which duplicates `OllamaDocumentEmbedder.embed_documents()` in the same module. Route all three through one adapter.
   - Preserve a single Ollama document adapter and normalize Ollama request errors at that boundary.
 - [ ] **2.4 Offline Tests (`pytest-testing-standards`)**
   - Add fake-provider tests for empty input, exact batch boundaries, one-over boundaries, and provider output/count mismatch.
@@ -52,10 +54,11 @@
 ## Phase 3: Reciprocal Rank Fusion (RRF) & Context Token Budgeting
 **Goal:** Replace ad hoc hybrid score normalization with deterministic RRF and enforce measured context limits.
 
-- [ ] **3.1 Deterministic Hybrid Fusion (`duckdb-rag-storage`)**
+- [ ] **3.1 Deterministic Hybrid Fusion (`duck-db-rag-storage`)**
   - Replace the weighted normalized score in `ChunkStore.search_with_ids()` with RRF: `score = 1 / (60 + rank_vec) + 1 / (60 + rank_bm25)`.
+  - The current query computes `((COALESCE(vec_score, -1) + 1) / 2) * 0.7 + (COALESCE(kw_score, 0) / (COALESCE(kw_score, 0) + 1)) * 0.3`, where the vector branch is limited to `top_k * RAG_RETRIEVAL_CANDIDATE_MULTIPLIER` candidates and the keyword branch filters `kw_score > 0`.
   - Preserve results found by only one retrieval path and assign the missing rank a zero contribution.
-  - Deduplicate chunks by stable chunk ID before scoring.
+  - Deduplicate chunks by stable chunk ID before scoring. The current query already deduplicates with `GROUP BY id, source, content`, so keep that and add rank assignment per branch.
   - Make the RRF constant configurable only if evaluation shows tuning is useful; default to `60`.
 - [ ] **3.2 Relevance Threshold & Token Budget Cap**
   - Add `RAG_RRF_MIN_SCORE` and filter results after fusion, if the evaluation baseline supports an effective default.
@@ -87,10 +90,10 @@
 **Goal:** Provide instant visibility into index health, DB size, and Ollama readiness across local `uv` and Docker runs.
 
 - [ ] **5.1 Diagnostics Command (`docker-and-ollama-ops`)**
-  - Add `stats` and `doctor` subcommands.
-  - Add `OLLAMA_HOST_DOCKER` to `Settings` only for diagnostics/environment reporting.
+  - Add `stats` and `doctor` subcommands to `build_parser()` in `src/duckdb_knowledge_base/cli.py`.
+  - Add `OLLAMA_HOST_DOCKER` to `Settings` only for diagnostics/environment reporting. It is currently read only by `compose.yaml`; it is not a field on `Settings`.
   - Check `stats`: database size, distinct-source/document count, chunk count, HNSW index presence, and FTS readiness.
   - Check `doctor`: resolved host for direct/Docker context, Ollama reachability, configured embed/chat model presence, DuckDB readability, and basic retrieval prerequisites.
-  - Open diagnostics read-only where supported; do not initialize or modify HNSW/FTS schemas during a read-only check.
+  - Open diagnostics read-only where supported; do not initialize or modify HNSW/FTS schemas during a read-only check. Note that `ChunkStore.__init__` currently runs `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, and `CREATE SEQUENCE IF NOT EXISTS`, so a read-only path needs a separate entry point that skips the `ChunkStore` constructor.
 - [ ] **5.2 Documentation Sync**
   - Document `stats`, `doctor`, Docker/host behavior, and existing `RAG_EMBEDDING_BATCH_SIZE` in `README.md`, `.env.example`, and architecture docs.
