@@ -43,7 +43,18 @@ The following measurement work also remains:
 - broaden the evaluation corpus with representative, source-verified questions;
 - manually review per-case answers and evidence for unsupported claims;
 - establish quality and latency gates before enabling optional retrieval stages
-  or ranking changes in normal use.
+  or ranking changes in normal use;
+- evaluate any GraphRAG implementation against the existing hybrid and iterative
+  multi-hop baselines before enabling it.
+
+The numbered implementation plans define the proposed sequence:
+
+1. [Incremental SHA-256 ingestion and deletion sync](./plans/01-incremental-sha256-ingestion-plan.md)
+2. [Semantic query cache](./plans/02-semantic-query-cache-plan.md)
+3. [Local ONNX cross-encoder reranking](./plans/03-onnx-cross-encoder-reranking-plan.md)
+4. [Parent-child contextual chunking](./plans/04-parent-child-contextual-chunking-plan.md)
+5. [MCP server and Streamlit citation UX](./plans/05-mcp-server-and-streamlit-ux-plan.md)
+6. [GraphRAG implementation](./plans/06-graphrag-implementation-plan.md)
 
 For detailed review scope, see the [whole-project review plan](./plans/whole-project-review-plan.md).
 For multi-turn chat implementation details, see the
@@ -86,6 +97,8 @@ baseline checks are repeatable.
 - Remove stale chunks and metadata for deleted or modified sources.
 - Rebuild HNSW and FTS only when changed files require it.
 - Detect file changes that occur during extraction or replacement.
+- Follow [plan 01](./plans/01-incremental-sha256-ingestion-plan.md), keeping
+  chunk and source replacement atomic.
 
 **Exit:** repeated ingestion performs no extraction, embedding, or index rebuild
 work; modified and deleted files change only their own source state.
@@ -111,47 +124,89 @@ behavior is covered with offline fakes.
 - Account for system text, history, question, context, and generated output
   tokens within `OLLAMA_NUM_CTX`.
 - Preserve page/section metadata only when extraction provides reliable values.
+- Complete the RRF and prompt-budget prerequisites in the
+  [efficiency plan](./plans/efficiency-plan.md) before adding ranking stages.
 
 **Exit:** retrieval changes improve or preserve answer grounding and source
 relevance; added complexity has measured value.
 
-## Phase 5: expand text ingestion
+## Phase 5: add a semantic query cache
 
-- Plain text `.txt` and Markdown `.md` ingestion are implemented with UTF-8
-  reading.
-- DOCX `.docx` ingestion is implemented for paragraphs and tables.
-- Encoding detection remains deferred; sources are explicitly read as UTF-8
-  unless DOCX provides its own text representation.
-- Add malformed-file handling, encoding fixtures, embedded DOCX content handling,
-  and richer Markdown/section metadata as separate work.
-- Preserve source paths and heading or section metadata only when extraction
-  provides reliable values.
+- Add a bounded semantic cache for stateless questions and standalone rewritten
+  chat queries; do not cache follow-up questions that depend on chat history.
+- Invalidate entries when indexed content, model, retrieval configuration, or
+  chunking strategy changes; validate the corpus-version design against
+  incremental ingestion.
+- Keep cache behavior observable and bypassable, and compare quality and
+  latency with caching off and on.
+- Follow [plan 02](./plans/02-semantic-query-cache-plan.md).
 
-## Phase 6: deliver conversation-aware single-hop chat
+**Exit:** cache hits never serve stale answers or citations, and measured
+latency improvements justify enabling the feature.
 
-- Add minimal DuckDB conversation persistence through a dedicated store.
-- Add bounded recent history and shared `ChatService` behavior for CLI and
-  Streamlit.
+## Phase 6: evaluate local cross-encoder reranking
+
+- Add an optional CPU-friendly ONNX cross-encoder after hybrid candidate
+  retrieval and evaluated RRF.
+- Keep the feature disabled by default until the fixed corpus shows improved
+  precision or grounding at acceptable latency and resource cost.
+- Test deterministically with a fake reranker; benchmark actual model loading
+  and scoring separately.
+- Follow [plan 03](./plans/03-onnx-cross-encoder-reranking-plan.md).
+
+**Exit:** reranking improves or preserves answer evidence quality within the
+measured latency and resource budget.
+
+## Phase 7: add parent-child contextual chunking
+
+- Replace flat chunks with small search children mapped to bounded parent
+  context units; preserve reliable document, section, and page context.
+- Prefer structural boundaries for Markdown, DOCX, PDF, and other supported
+  inputs, while retaining a tested flat strategy for comparison.
+- Treat the storage/index change as a migration: record the active strategy,
+  require a safe rebuild when it changes, and preserve source/chunk provenance.
+- Compare both strategies on retrieval quality, answer grounding, and latency.
+- Follow [plan 04](./plans/04-parent-child-contextual-chunking-plan.md).
+
+**Exit:** the parent-child strategy improves retrieval and answer context on
+the evaluation corpus without losing provenance or breaking rebuild behavior.
+
+## Phase 8: deliver conversation-aware single-hop chat
+
+- Persist bounded recent history through the dedicated conversation store.
+- Use shared `ChatService` behavior for CLI and Streamlit.
 - Keep `ask()` stateless and backward compatible.
 - Enforce prompt context limits and preserve source snapshots with answers.
 
 **Exit:** sessions persist across reruns/restarts, tests pass, and the
 single-hop conversation flow does not regress groundedness or overflow context.
 
-## Phase 7: stream answers and add diagnostics
+## Phase 9: stream answers and add diagnostics
 
 - Add narrow Ollama answer-streaming protocols and fake-provider tests.
-- Stream complete answers through Streamlit only after retrieval finishes.
+- Stream answers in Streamlit only after retrieval finishes.
 - Persist the answer and sources only after a successful stream completes.
-- Add `stats` for database size and chunk/document/index status.
-- Add `doctor` for Ollama reachability and configured model availability.
-- Keep read-only diagnostics from initializing or rebuilding database indexes.
+- Add read-only `stats` and `doctor` diagnostics without initializing or
+  rebuilding database indexes.
 - Document direct-host and Docker-host resolution consistently.
 
-**Exit:** streaming is observable and testable, and operators can diagnose index
-and Ollama state without modifying the database.
+**Exit:** streaming is observable and testable, and operators can diagnose
+index and Ollama state without modifying the database.
 
-## Phase 8: evaluate rewriting and a second retrieval hop
+## Phase 10: expand MCP tools and citation UX
+
+- Expose focused search, answer, document-listing, chunk-inspection, and note
+  ingestion tools through the local MCP server.
+- Add persistent structured citations and surrounding-context inspection to
+  Streamlit.
+- Keep writes constrained to the configured notes location and preserve
+  source-level ingestion semantics.
+- Follow [plan 05](./plans/05-mcp-server-and-streamlit-ux-plan.md).
+
+**Exit:** MCP tools return validated, provenance-rich results, and the UI
+exposes reliable citations without duplicating retrieval logic.
+
+## Phase 11: evaluate rewriting and a second retrieval hop
 
 - Evaluate `RAG_REWRITE_ENABLED` with `evaluate-chat`, which isolates query
   contextualization from second-hop behavior.
@@ -165,7 +220,33 @@ and Ollama state without modifying the database.
 **Exit:** each enabled capability meets quality and stopping-rule gates; remove
 or keep disabled any capability that fails them.
 
-## Phase 9: polish and maintain
+## Phase 12: evaluate gated GraphRAG
+
+GraphRAG is proposed work, not an implemented capability. Keep it disabled by
+default and do not make standard ingestion or retrieval depend on it.
+
+- Validate `duckpgq` availability and supported DuckDB/Docker behavior before
+  committing to the property-graph design or adding runtime dependencies.
+- Define graph entity and relationship storage with correct chunk-ID types,
+  source provenance, and transactional replacement/deletion behavior.
+- Add constrained structured extraction and entity resolution behind
+  `RAG_GRAPH_ENABLED`; isolate per-chunk extraction failures so ordinary
+  ingestion remains successful.
+- Add bounded anchor lookup and graph traversal, then merge graph evidence with
+  vector and BM25 candidates through the evaluated reciprocal-rank-fusion path.
+- Keep graph facts and retrieved passages within the existing prompt budget;
+  provide read-only graph inspection for debugging.
+- Compare hybrid-only, iterative multi-hop, and GraphRAG configurations using
+  the fixed corpus, including evidence quality, latency, extraction failures,
+  and resource use.
+- Follow [plan 06](./plans/06-graphrag-implementation-plan.md); it depends on
+  stable source lifecycle handling and the evaluated RRF retrieval path.
+
+**Exit:** the extension and lifecycle behavior are reliable, graph evidence
+retains valid chunk provenance, and evaluation shows a measurable quality
+benefit at acceptable cost. Otherwise keep GraphRAG disabled or defer it.
+
+## Phase 13: polish and maintain
 
 - Add session selection or lifecycle controls only when usage requires them.
 - Optimize measured bottlenecks rather than speculative ones.

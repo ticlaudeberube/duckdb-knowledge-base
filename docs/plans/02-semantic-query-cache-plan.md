@@ -1,0 +1,91 @@
+# Implementation Plan: DuckDB-Native Semantic Query Cache
+
+**Target Repository:** `duckdb-knowledge-base`  
+**Goal:** Return sub-second answers for repeated or semantically equivalent questions without invoking Ollama's chat model (`qwen2.5:3b`), while guaranteeing zero stale answers when documents are added or updated.
+
+---
+
+## 1. Architecture & Design Principles
+* **Reuse Existing Embeddings:** You already embed every user query via `nomic-embed-text` (`768` dims) for HNSW retrieval. Querying the cache costs `< 2ms` in DuckDB.
+* **Corpus-Fingerprint Invalidation:** Tie every cached entry to a `corpus_version` hash derived from the `documents` table (`MAX(ingested_at)` + `COUNT(*)`). Any new or modified document automatically invalidates stale cache hits.
+* **Scope Isolation:** Cache stateless `ask` queries and standalone rewritten chat queries (`RAG_REWRITE_ENABLED=true`), while skipping raw un-rewritten follow-up turns (`"What about the second one?"`) that depend on prior chat turns.
+
+---
+
+## 2. Database Schema (`src/duckdb_knowledge_base/db.py`)
+
+```sql
+CREATE TABLE IF NOT EXISTS semantic_cache (
+    cache_id VARCHAR PRIMARY KEY,
+    query_text VARCHAR NOT NULL,
+    query_embedding FLOAT[768] NOT NULL,
+    answer_text VARCHAR NOT NULL,
+    sources_json VARCHAR NOT NULL,       -- Serialized list of chunk_ids & citations
+    corpus_version VARCHAR NOT NULL,     -- Invalidates automatically on ingest/rebuild
+    model_name VARCHAR NOT NULL,         -- Invalidates if OLLAMA_CHAT_MODEL changes
+    top_k INTEGER NOT NULL,
+    hit_count INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    last_hit_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS semantic_cache_hnsw_idx
+ON semantic_cache USING HNSW (query_embedding) WITH (metric = 'cosine');
+```
+
+---
+
+## 3. Cache Lookup & Write Flow (`src/duckdb_knowledge_base/cache.py`)
+
+### Step A: Compute `corpus_version`
+```python
+def get_corpus_version(con) -> str:
+    row = con.execute("""
+        SELECT COALESCE(CAST(COUNT(*) AS VARCHAR), '0') || ':' ||
+               COALESCE(CAST(MAX(ingested_at) AS VARCHAR), 'none')
+        FROM chunks
+    """).fetchone()
+    return row[0]
+```
+
+### Step B: Lookup Before LLM Generation
+1. Embed incoming standalone query with `search_query: <query>`.
+2. Query `semantic_cache` filtered by `corpus_version`, `model_name`, and `top_k`:
+   ```sql
+   SELECT cache_id, answer_text, sources_json,
+          array_cosine_similarity(query_embedding, $q_emb::FLOAT[768]) AS sim
+   FROM semantic_cache
+   WHERE corpus_version = $corpus_version
+     AND model_name = $model_name
+     AND top_k = $top_k
+   ORDER BY sim DESC
+   LIMIT 1;
+   ```
+3. If `sim >= RAG_CACHE_SIMILARITY_THRESHOLD` (default `0.96`):
+   * Increment `hit_count` and update `last_hit_at`.
+   * Return cached answer immediately with metadata flag `cached=True`.
+
+### Step C: Cache Eviction
+Cap table size at `RAG_CACHE_MAX_ENTRIES` (default `500`) using LRU eviction (`DELETE FROM semantic_cache WHERE cache_id NOT IN (SELECT cache_id FROM semantic_cache ORDER BY last_hit_at DESC LIMIT 500)`).
+
+---
+
+## 4. Configuration & UI Integration
+
+### `.env.example`
+```env
+RAG_CACHE_ENABLED=true
+RAG_CACHE_SIMILARITY_THRESHOLD=0.96
+RAG_CACHE_MAX_ENTRIES=500
+```
+
+### CLI & Streamlit UX
+* **CLI:** Add `--no-cache` flag to `ask` and `uv run duckdb-knowledge-base cache clear` command.
+* **Streamlit (`app.py`):** Display a subtle `"Cached response"` badge when a cache hit occurs, plus a `"Bypass cache"` toggle in the sidebar.
+
+---
+
+## 5. Verification Milestones
+1. **Milestone 1:** Create `semantic_cache` DDL and `get_corpus_version()` helper.
+2. **Milestone 2:** Integrate lookup/store hooks into the `ask` and `chat` pipelines.
+3. **Milestone 3:** Test cache hit latency, threshold boundary (`0.95` vs `0.97`), and automatic invalidation after `ingest`.
