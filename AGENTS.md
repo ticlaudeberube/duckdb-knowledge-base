@@ -1,0 +1,15 @@
+# DuckDB Knowledge Base
+
+Local RAG app using Python 3.11+ (`uv`), DuckDB (HNSW + FTS/BM25), Ollama (`nomic-embed-text`, `qwen2.5:3b`), and Streamlit.
+
+## Commands
+- Test: `uv run pytest`
+- Lint & Format: `uv run ruff check . && uv run ruff format --check .`
+- Run Web UI: `uv run streamlit run src/duckdb_knowledge_base/app.py`
+
+## Skills & Conventions
+- `architecture-standards`: Follow for SOLID, Lean, and module boundary rules.
+- `duckdb-rag-storage`: Follow for DuckDB schemas, HNSW persistence, FTS/BM25, and connection lifecycles.
+- `document-ingestion`: Follow for Docling vs. macOS Vision OCR parity, file validation, and chunking.
+- `pytest-testing-standards`: Follow for offline `pytest` suites, `tmp_path` DuckDB tests, and deterministic fakes.
+- Check `docs/` before introducing new dependencies or changing ingestion/retrieval pipelines.

@@ -1,6 +1,7 @@
 {
   "mcpServers": {
-    "duckdb": {
+    "duckdb-knowledge-base": {
+      "type": "stdio",
       "command": "uvx",
       "args": [
         "mcp-server-motherduck",

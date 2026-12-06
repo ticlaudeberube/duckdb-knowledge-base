@@ -21,3 +21,4 @@ __pycache__/
 .pytest_cache/
 .gitignore
 .DS_Store
+.vscode/mcp.json
