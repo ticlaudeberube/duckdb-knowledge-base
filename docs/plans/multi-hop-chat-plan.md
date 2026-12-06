@@ -382,6 +382,31 @@ check, not an unsupported-claim judge; inspect the emitted answers against
 their source passages. Unit tests cover malformed, duplicate, no-unseen-chunk,
 one-round, and context-budget stop behavior.
 
+### Initial local evaluation (2026-12-05)
+
+The five-case starter corpus was run against the local DuckDB index and Ollama.
+The evaluation commands kept the two optional stages isolated:
+
+| Comparison | Baseline | Optional stage | Latency |
+|---|---:|---:|---:|
+| `evaluate-chat`: Recall@K | 1.00 | 1.00 | — |
+| `evaluate-chat`: MRR | 0.633 | 1.00 | — |
+| `evaluate-chat`: expected answer-term rate | 0.50 | 0.75 | — |
+| `evaluate-chat`: average latency | 24.19 s | 33.90 s | +9.71 s (+40.1%) |
+| `evaluate-multi-hop`: Recall@K | 1.00 | 1.00 | — |
+| `evaluate-multi-hop`: MRR | 0.633 | 0.633 | — |
+| `evaluate-multi-hop`: expected answer-term rate | 0.25 | 0.25 | — |
+| `evaluate-multi-hop`: average latency | 26.69 s | 72.67 s | +45.98 s (+172.3%) |
+
+Query contextualization rewrote 3 of 5 cases. The configured two-hop run
+executed **zero follow-up retrievals**, so it measured evidence-gap detection
+overhead but did not demonstrate second-hop retrieval benefit. The index also
+contains multiple copies/paths for some expected sources. These results are a
+small, noisy smoke-test sample: lexical answer-term matching is not a
+correctness judge, and source metrics may be affected by duplicate documents.
+They do not justify enabling either stage by default. Keep both disabled while
+expanding the corpus and manually reviewing answer grounding.
+
 The starter local evaluation corpus covers standalone, pronoun-resolution,
 cross-source, and unanswerable cases. Expand and maintain the corpus to cover:
 
