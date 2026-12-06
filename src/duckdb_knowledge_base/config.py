@@ -69,6 +69,9 @@ class Settings:
     retrieval_candidate_multiplier: int
     prompt_min_chars: int
     prompt_chars_per_token: int
+    rewrite_enabled: bool
+    rewrite_max_chars: int
+    rewrite_max_tokens: int
     multi_hop_enabled: bool
     max_hops: int
     follow_up_max_chars: int
@@ -93,6 +96,9 @@ class Settings:
         )
         prompt_min_chars = _positive_int_from_env("RAG_PROMPT_MIN_CHARS", "512")
         prompt_chars_per_token = _positive_int_from_env("RAG_PROMPT_CHARS_PER_TOKEN", "4")
+        rewrite_enabled = _bool_from_env("RAG_REWRITE_ENABLED", "false")
+        rewrite_max_chars = _positive_int_from_env("RAG_REWRITE_MAX_CHARS", "256")
+        rewrite_max_tokens = _positive_int_from_env("RAG_REWRITE_MAX_TOKENS", "128")
         multi_hop_enabled = _bool_from_env("RAG_MULTI_HOP_ENABLED", "false")
         max_hops = _positive_int_from_env("RAG_MAX_HOPS", "1")
         if max_hops > 2:
@@ -125,6 +131,9 @@ class Settings:
             retrieval_candidate_multiplier=retrieval_candidate_multiplier,
             prompt_min_chars=prompt_min_chars,
             prompt_chars_per_token=prompt_chars_per_token,
+            rewrite_enabled=rewrite_enabled,
+            rewrite_max_chars=rewrite_max_chars,
+            rewrite_max_tokens=rewrite_max_tokens,
             multi_hop_enabled=multi_hop_enabled,
             max_hops=max_hops,
             follow_up_max_chars=follow_up_max_chars,

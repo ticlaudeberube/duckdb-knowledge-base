@@ -1,5 +1,11 @@
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
+
+
+class ChatHistoryMessage(Protocol):
+    role: str
+    content: str
 
 
 class ChunkRetriever(Protocol):
@@ -17,6 +23,10 @@ class ChunkSearchResult(Protocol):
 
 class QueryEmbedder(Protocol):
     def embed_query(self, text: str) -> list[float]: ...
+
+
+class QueryRewriter(Protocol):
+    def rewrite(self, question: str, history: Sequence[ChatHistoryMessage]) -> str | None: ...
 
 
 class DocumentEmbedder(Protocol):
@@ -48,7 +58,7 @@ class AnswerGenerator(Protocol):
         context: str,
         context_length: int,
         max_output_tokens: int,
-        history: list[object] | None = None,
+        history: Sequence[ChatHistoryMessage] | None = None,
     ) -> str: ...
 
 
@@ -56,6 +66,6 @@ class EvidenceGapDetector(Protocol):
     def detect(
         self,
         question: str,
-        history: list[object] | None,
+        history: Sequence[ChatHistoryMessage] | None,
         evidence: str,
     ) -> dict[str, object] | None: ...

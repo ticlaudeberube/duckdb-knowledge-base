@@ -541,8 +541,10 @@ Key constraints of the current architecture:
 - HNSW and FTS indexes consume memory and disk beyond the raw chunk text.
 - Long document ingestion may block Streamlit while it runs in the request
   thread.
-- Retrieval is single-hop by default. One feature-gated follow-up retrieval is
-  available; query rewriting and arbitrary retrieval loops are not implemented.
+- Retrieval is single-hop by default. Chat query contextualization and one
+  evidence-gap follow-up retrieval are available as independent, opt-in stages;
+  neither runs globally by default. Arbitrary retrieval loops are not
+  implemented.
 - Concurrent web users would share one database and one documents folder.
 - Direct filesystem paths in Docker are container paths, not host URLs.
 

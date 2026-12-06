@@ -3,7 +3,13 @@ from types import SimpleNamespace
 import ollama
 import pytest
 
-from duckdb_knowledge_base.rag import Answer, EvidenceGap, RAGPipeline, ask
+from duckdb_knowledge_base.rag import (
+    Answer,
+    EvidenceGap,
+    OllamaQueryRewriter,
+    RAGPipeline,
+    ask,
+)
 from duckdb_knowledge_base.store import ChunkSearchResult
 
 
@@ -301,4 +307,261 @@ def test_multi_hop_pipeline_stops_when_follow_up_has_no_unseen_chunk():
     answer = pipeline.ask("Question")
 
     assert retriever.calls == 2
+    assert answer.follow_up_query is None
+
+
+def test_chat_rewrites_retrieval_query_but_answers_original_question():
+    history = [SimpleNamespace(role="assistant", content="Ada founded Example Corp.")]
+
+    class FakeRewriter:
+        def rewrite(self, question, received_history):
+            assert question == "How many employees does it have?"
+            assert received_history == history
+            return "employee count of Example Corp"
+
+    class FakeEmbedder:
+        def embed_query(self, query):
+            assert query == "employee count of Example Corp"
+            return [1.0, 0.0, 0.0]
+
+    class FakeRetriever:
+        def search_with_ids(self, query, _embedding, _top_k):
+            assert query == "employee count of Example Corp"
+            return [
+                ChunkSearchResult(
+                    chunk_id=8,
+                    source="/docs/employees.pdf",
+                    content="Example Corp has 500 employees.",
+                    score=0.9,
+                )
+            ]
+
+    class FakeGenerator:
+        def generate_answer(
+            self,
+            question,
+            context,
+            _context_length,
+            _max_output_tokens,
+            received_history=None,
+        ):
+            assert question == "How many employees does it have?"
+            assert received_history == history
+            assert "500 employees" in context
+            return "It has 500 employees."
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        rewrite_enabled=True,
+        rewrite_max_chars=256,
+        multi_hop_enabled=False,
+        max_hops=1,
+        follow_up_max_chars=256,
+    )
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=FakeRetriever(),
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+        query_rewriter=FakeRewriter(),
+    )
+
+    answer = pipeline.ask("How many employees does it have?", history=history)
+
+    assert answer.text == "It has 500 employees."
+    assert answer.rewritten_query == "employee count of Example Corp"
+
+
+def test_chat_does_not_rewrite_without_history_or_for_duplicate_output():
+    class FakeRewriter:
+        def __init__(self, result):
+            self.result = result
+            self.calls = 0
+
+        def rewrite(self, _question, _history):
+            self.calls += 1
+            return self.result
+
+    class FakeEmbedder:
+        def embed_query(self, _query):
+            return [1.0, 0.0, 0.0]
+
+    class FakeRetriever:
+        def __init__(self):
+            self.queries = []
+
+        def search_with_ids(self, query, _embedding, _top_k):
+            self.queries.append(query)
+            return []
+
+    class FakeGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            return "No relevant evidence."
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        rewrite_enabled=True,
+        rewrite_max_chars=256,
+        multi_hop_enabled=False,
+        max_hops=1,
+        follow_up_max_chars=256,
+    )
+    history = [SimpleNamespace(role="user", content="Question")]
+
+    for candidate, received_history in (
+        ("Standalone question", None),
+        (" How many employees does it have? ", history),
+    ):
+        rewriter = FakeRewriter(candidate)
+        retriever = FakeRetriever()
+        pipeline = RAGPipeline(
+            settings=settings,
+            retriever=retriever,
+            query_embedder=FakeEmbedder(),
+            answer_generator=FakeGenerator(),
+            query_rewriter=rewriter,
+        )
+
+        answer = pipeline.ask("How many employees does it have?", history=received_history)
+
+        assert rewriter.calls == (1 if received_history else 0)
+        assert retriever.queries == ["How many employees does it have?"]
+        assert answer.rewritten_query is None
+
+
+def test_ollama_query_rewriter_validates_structured_output(monkeypatch, caplog):
+    class FakeClient:
+        def chat(self, **kwargs):
+            assert kwargs["format"] == "json"
+            assert kwargs["options"]["num_predict"] == 32
+            assert "Make the smallest change necessary" in kwargs["messages"][0]["content"]
+            return SimpleNamespace(
+                message=SimpleNamespace(
+                    content='{"standalone_query":"employee count of Example Corp"}'
+                )
+            )
+
+    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+    rewriter = OllamaQueryRewriter(
+        "http://localhost:11434",
+        "test-chat",
+        max_chars=64,
+        max_output_tokens=32,
+    )
+
+    assert (
+        rewriter.rewrite(
+            "How many employees does it have?",
+            [SimpleNamespace(role="assistant", content="Ada founded Example Corp.")],
+        )
+        == "employee count of Example Corp"
+    )
+
+    class MalformedClient:
+        def chat(self, **_kwargs):
+            return SimpleNamespace(message=SimpleNamespace(content='{"query":"not valid"}'))
+
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.rag.ollama.Client",
+        lambda **_kwargs: MalformedClient(),
+    )
+    malformed_rewriter = OllamaQueryRewriter(
+        "http://localhost:11434",
+        "test-chat",
+        max_chars=64,
+        max_output_tokens=32,
+    )
+
+    assert malformed_rewriter.rewrite("Question?", []) is None
+    assert "unexpected JSON shape" in caplog.text
+
+
+def test_ollama_query_rewriter_logs_and_falls_back_on_request_failure(monkeypatch, caplog):
+    class FailedClient:
+        def chat(self, **_kwargs):
+            raise ollama.RequestError("Ollama unavailable")
+
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.rag.ollama.Client",
+        lambda **_kwargs: FailedClient(),
+    )
+    rewriter = OllamaQueryRewriter(
+        "http://localhost:11434",
+        "test-chat",
+        max_chars=64,
+        max_output_tokens=32,
+    )
+
+    assert rewriter.rewrite("How many employees does it have?", []) is None
+    assert "Could not rewrite chat question" in caplog.text
+
+
+def test_multi_hop_does_not_repeat_the_rewritten_initial_query():
+    class FakeEmbedder:
+        def embed_query(self, _query):
+            return [1.0, 0.0, 0.0]
+
+    class FakeRewriter:
+        def rewrite(self, _question, _history):
+            return "employee count of Example Corp"
+
+    class FakeRetriever:
+        def __init__(self):
+            self.calls = []
+
+        def search_with_ids(self, query, _embedding, _top_k):
+            self.calls.append(query)
+            return [
+                ChunkSearchResult(
+                    chunk_id=1,
+                    source="/docs/employees.pdf",
+                    content="Example Corp has 500 employees.",
+                    score=0.9,
+                )
+            ]
+
+    class FakeDetector:
+        def detect(self, _question, _history, _evidence):
+            return EvidenceGap(True, "Employee count of Example Corp!")
+
+    class FakeGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            return "It has 500 employees."
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        rewrite_enabled=True,
+        rewrite_max_chars=256,
+        multi_hop_enabled=True,
+        max_hops=2,
+        follow_up_max_chars=256,
+    )
+    retriever = FakeRetriever()
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=retriever,
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+        evidence_gap_detector=FakeDetector(),
+        query_rewriter=FakeRewriter(),
+    )
+
+    answer = pipeline.ask(
+        "How many employees does it have?",
+        history=[SimpleNamespace(role="assistant", content="Ada founded Example Corp.")],
+    )
+
+    assert retriever.calls == ["employee count of Example Corp"]
     assert answer.follow_up_query is None

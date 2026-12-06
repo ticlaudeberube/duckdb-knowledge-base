@@ -1,11 +1,14 @@
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol, Self
 
 import duckdb
+
+from duckdb_knowledge_base.protocols import ChatHistoryMessage
 
 
 @dataclass(frozen=True)
@@ -29,7 +32,10 @@ class ChatMessage:
 
 class ChatPipeline(Protocol):
     def ask(
-        self, question: str, top_k: int | None = None, history: list[ChatMessage] | None = None
+        self,
+        question: str,
+        top_k: int | None = None,
+        history: Sequence[ChatHistoryMessage] | None = None,
     ): ...
 
 

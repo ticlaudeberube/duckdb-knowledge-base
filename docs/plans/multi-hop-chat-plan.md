@@ -26,9 +26,10 @@ streaming, summarization, or concurrent DuckDB writers.
 - The CLI and web app use the same Python package and DuckDB file.
 
 The first deliverable proves conversation-aware, single-hop chat. A feature-gated
-evidence-gap second-hop foundation is now implemented without query rewriting.
-It remains disabled until evaluation shows that it improves answers enough to
-justify its latency.
+evidence-gap second-hop foundation is implemented and disabled until evaluation
+shows that it improves answers enough to justify its latency. Conversation-aware
+query rewriting is also implemented as a separate opt-in stage and remains
+disabled by default.
 
 ## MVP success criteria
 
@@ -106,9 +107,11 @@ def ask_chat(
 Do not make `ask()` load state implicitly. Streamlit and CLI should construct
 the same `ChatService` and `RAGPipeline`.
 
-### Phase 3: opt-in follow-up rewriting
+### Phase 3: opt-in chat query contextualization (implemented)
 
-Add rewriting only after Phase 2 is measured. The rewrite input contains:
+The rewrite stage runs only for chat turns with history and before initial
+retrieval. It is controlled by `RAG_REWRITE_ENABLED` and remains disabled by
+default. The rewrite input contains:
 
 - the latest question;
 - at most two to four recent complete turn pairs;
@@ -122,7 +125,8 @@ Use a fixed JSON response:
 }
 ```
 
-Use a rewrite-specific prompt, low `num_predict`, and a maximum query length.
+Use a rewrite-specific prompt, bounded `num_predict`, and a maximum query
+length.
 
 Fallback behavior:
 
@@ -132,16 +136,23 @@ Fallback behavior:
 - normalized duplicate: use the original question.
 
 A rewrite must never be sent to the answer model as an instruction.
+The answer model still receives the original user question, history, and
+retrieved passages. Stateless `ask()` remains unchanged.
 
 ### Phase 4: evaluate one optional second hop
 
-The feature-gated second-hop foundation is implemented without query rewriting.
-It is disabled by default and can be enabled only for measurement:
+The feature-gated second-hop foundation is implemented independently of query
+rewriting. It is disabled by default and can be enabled only for measurement:
 
 - `RAG_MULTI_HOP_ENABLED=false` by default;
 - `RAG_MAX_HOPS=1` by default;
 - `RAG_MAX_HOPS=2` enables one follow-up round;
 - `RAG_FOLLOW_UP_MAX_CHARS=256` bounds follow-up query length.
+
+Evaluate query rewriting separately with `evaluate-chat`; it compares
+conversation-aware single-hop retrieval against single-hop retrieval using the
+raw latest question. `evaluate-multi-hop` compares one-hop with two-hop while
+keeping rewriting disabled, so the two effects are not conflated.
 
 If evidence-gap evaluation is positive, require structured output:
 
@@ -281,10 +292,12 @@ Add only configuration justified by implementation phases:
 | Environment variable | Suggested default | Purpose |
 |---|---|---|
 | `RAG_HISTORY_TURNS` | `4` | Complete conversation turn pairs |
-| `RAG_MAX_HOPS` | `1` | Maximum retrieval rounds |
+| `RAG_REWRITE_ENABLED` | `false` | Opt-in chat query contextualization |
+| `RAG_REWRITE_MAX_CHARS` | `256` | Maximum accepted standalone-query length |
 | `RAG_REWRITE_MAX_TOKENS` | `128` | Rewrite response budget |
-| `RAG_CONTEXT_TOKEN_LIMIT` | `4096` | Prompt context ceiling |
-| `RAG_REWRITE_ENABLED` | `false` | Opt-in rewrite experiment |
+| `RAG_MULTI_HOP_ENABLED` | `false` | Opt-in evidence-gap second hop |
+| `RAG_MAX_HOPS` | `1` | Maximum retrieval rounds |
+| `RAG_FOLLOW_UP_MAX_CHARS` | `256` | Maximum second-hop query length |
 
 Existing embedding and DuckDB settings remain unchanged.
 
@@ -338,10 +351,13 @@ uv run duckdb-knowledge-base evaluate-multi-hop \
   --corpus docs/evaluations/multi-hop-corpus.json
 ```
 
-The evaluator runs the same corpus through single-hop and feature-gated
-two-hop pipelines and reports source recall, MRR, answer-term matching,
-latency, follow-up count, duplicate follow-up count, and context-overflow
-count. Unit tests automate malformed, duplicate, no-unseen-chunk,
+Use `evaluate-chat` to compare raw and history-contextualized initial queries;
+it disables second-hop retrieval to isolate rewriting. Use
+`evaluate-multi-hop` to compare one-hop and two-hop with rewriting disabled.
+Both report summary metrics and per-case answers, retrieved sources, queries,
+latency deltas, and timing. Expected answer-term matching is a lexical smoke
+check, not an unsupported-claim judge; inspect the emitted answers against
+their source passages. Unit tests cover malformed, duplicate, no-unseen-chunk,
 one-round, and context-budget stop behavior.
 
 Create a small local evaluation set covering:
@@ -362,11 +378,11 @@ retrieval rounds, latency, context estimate, and duplicate query count.
 | Unsupported claim regression | No increase |
 | Context overflow | 0 |
 | Duplicate second-hop executions | 0 |
-| Follow-up improvement over baseline | Demonstrated before enabling rewrite |
+| Contextualized retrieval quality | Demonstrated before enabling rewrite |
 
-Keep rewriting disabled and the second-hop feature disabled until
-measurements justify the extra calls. The current feature-gated second-hop
-implementation is a measurement foundation, not an enabled global behavior.
+Keep rewriting and the second-hop feature disabled until measurements justify
+the extra calls. Both features are measurement foundations, not enabled global
+behavior.
 
 ## Risks and mitigations
 
@@ -385,7 +401,7 @@ implementation is a measurement foundation, not an enabled global behavior.
 
 - chat session tables and store;
 - conversation-aware RAG API;
-- query rewriting remains opt-in and deferred;
+- query contextualization is implemented but opt-in and disabled by default;
 - bounded second-hop foundation is implemented but disabled by default;
 - follow-up retrieval requires evidence-gap evaluation and go/no-go measurement.
 - chunk-level provenance;

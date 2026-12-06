@@ -1,7 +1,8 @@
 # Multi-Hop Retrieval Usage
 
-This guide describes the implemented optional evidence-gap second-hop flow.
-It does not describe query rewriting. Rewriting is deferred.
+This guide covers two independent, optional chat retrieval stages:
+conversation-aware query rewriting before the first retrieval, and one
+evidence-gap follow-up retrieval after it. Both are disabled by default.
 
 ## Current behavior
 
@@ -11,12 +12,18 @@ The application has two retrieval modes:
 2. **Feature-gated two-hop:** one initial retrieval pass, an evidence-gap
    decision, and at most one follow-up retrieval pass.
 
+For persisted chat, an additional opt-in stage can contextualize the latest
+question before the first retrieval. It uses recent chat history to resolve
+references such as "it" or "that company"; it does not answer the question.
+
 The default is single-hop:
 
 ```env
+RAG_REWRITE_ENABLED=false
 RAG_MULTI_HOP_ENABLED=false
 RAG_MAX_HOPS=1
-RAG_FOLLOW_UP_MAX_CHARS=256
+RAG_REWRITE_MAX_CHARS=256
+RAG_REWRITE_MAX_TOKENS=128
 ```
 
 Do not set `RAG_MAX_HOPS` to more than `2`. The implementation permits only
@@ -27,9 +34,9 @@ Do not set `RAG_MAX_HOPS` to more than `2`. The implementation permits only
 The `ask` command is stateless: each invocation retrieves evidence for only
 the question passed to it. The persisted `chat` command and web UI keep a
 conversation session and pass up to `RAG_HISTORY_TURNS` recent complete turn
-pairs to the answer model. This lets the model interpret a follow-up in
-conversation, but **does not make the initial retrieval query
-conversation-aware**.
+pairs to the answer model. With query rewriting disabled, this lets the model
+interpret a follow-up in conversation, but **does not make the initial
+retrieval query conversation-aware**.
 
 For example:
 
@@ -38,25 +45,27 @@ You: Which company did Ada found?
 You: How many employees does it have?
 ```
 
-On the second message, the initial embedding and retrieval search use the
-literal question, "How many employees does it have?" They do not automatically
-replace "it" with the company name from the earlier turn. The answer model sees
-the recent conversation, but it can only answer from the retrieved passages.
-If those passages do not contain the employee count, chat history alone cannot
+On the second message, the default initial embedding and retrieval search use
+the literal question, "How many employees does it have?" The answer model sees
+recent conversation, but it can only answer from the retrieved passages. If
+those passages do not contain the employee count, chat history alone cannot
 provide the missing evidence.
+
+When `RAG_REWRITE_ENABLED=true`, the application makes one bounded Ollama call
+before retrieval. It asks for a standalone search query using the recent
+history, for example "employee count of the company Ada founded." The original
+question is still sent to the answer model. The rewrite is only the search
+query; it is not treated as an answer or as evidence. This applies only when
+chat history exists, so the first turn and stateless `ask` calls are unchanged.
 
 With multi-hop enabled, the evidence-gap detector also sees the recent history
 and first-pass evidence. It may use that context to propose one explicit
-follow-up retrieval query, such as "employee count of the company Ada founded."
-That is a bounded recovery step, not a rewrite of the initial question: it is
-optional, runs only when the detector identifies an evidence gap, and is
-subject to the stop rules below. With the default single-hop settings, no such
-history-informed retrieval occurs.
+follow-up retrieval query after the initial search. That is a separate,
+optional recovery step, subject to the stop rules below. Query rewriting and
+second-hop retrieval can be measured independently; neither enables the other.
 
 Use `chat` (or the web UI) when asking related questions in one persisted
-session. Use `ask` for independent, one-off questions. Query rewriting or
-contextualizing each new chat question before its initial retrieval is not
-implemented; it remains separate from the optional second-hop feature.
+session. Use `ask` for independent, one-off questions.
 
 ## Enable for testing
 
@@ -77,6 +86,20 @@ RAG_MULTI_HOP_ENABLED=true RAG_MAX_HOPS=2 \
 For persisted chat:
 
 ```bash
+RAG_REWRITE_ENABLED=true \
+  uv run duckdb-knowledge-base chat --new
+```
+
+For chat with both query rewriting and the optional second hop:
+
+```bash
+RAG_REWRITE_ENABLED=true RAG_MULTI_HOP_ENABLED=true RAG_MAX_HOPS=2 \
+  uv run duckdb-knowledge-base chat --new
+```
+
+To test only the optional second hop:
+
+```bash
 RAG_MULTI_HOP_ENABLED=true RAG_MAX_HOPS=2 \
   uv run duckdb-knowledge-base chat --new
 ```
@@ -88,19 +111,20 @@ The web UI also reads these variables from `.env` or Compose's environment.
 For each question:
 
 1. `RAGPipeline.ask()` validates the question and top-K value.
-2. The query embedder creates a query embedding.
-3. `ChunkStore` performs hybrid vector and BM25 retrieval.
-4. The answer source and initial context are assembled.
+2. If rewriting is enabled and chat history exists, the query rewriter receives
+   the latest question and bounded recent history. Otherwise, the original
+   question is used as the search query.
+3. The query embedder embeds that search query.
+4. `ChunkStore` performs hybrid vector and BM25 retrieval using that query.
 5. If multi-hop is enabled and `RAG_MAX_HOPS=2`, the evidence-gap detector
    receives:
-   - the original question;
+   - the original, latest question;
    - bounded recent conversation history, if present;
    - the initial retrieved evidence.
 
-   The initial embedding and retrieval still use only the original question.
-   History is available to the detector for deciding whether to request its
-   single follow-up; it is not used to rewrite the first-pass query.
-6. The detector must return exactly:
+   The detector sees the evidence retrieved by the initial query, which may be
+   rewritten when `RAG_REWRITE_ENABLED=true`.
+6. When the evidence-gap detector runs, it must return exactly:
 
 ```json
 {
@@ -138,7 +162,8 @@ The second retrieval is not executed unless all conditions pass:
 - `needs_second_hop` is true;
 - `follow_up_query` is non-empty;
 - follow-up length is at most `RAG_FOLLOW_UP_MAX_CHARS`;
-- normalized follow-up text differs from the original question;
+- normalized follow-up text differs from both the original and initial
+  retrieval queries;
 - follow-up retrieval returns at least one unseen chunk ID;
 - merged evidence fits the context budget.
 
@@ -162,6 +187,7 @@ answer model to use only supplied retrieved passages for factual claims.
 - `text`;
 - `sources`;
 - `chunk_ids`;
+- `rewritten_query`, when contextualized retrieval was used;
 - `follow_up_query`, when a follow-up was actually executed;
 - `context_chars`, for evaluation and context-budget inspection.
 
@@ -186,7 +212,19 @@ The answer model also receives Ollama's configured `OLLAMA_NUM_CTX` and
 
 ## Live evaluation
 
-Run the fixed A/B corpus:
+Compare conversation-aware retrieval against the same questions/history
+retrieved using the raw latest question:
+
+```bash
+uv run duckdb-knowledge-base evaluate-chat \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```
+
+This comparison disables multi-hop on both sides so it isolates the effect of
+query rewriting. It reports metric and latency deltas plus per-case history,
+retrieved sources, answer, rewrite, follow-up, and latency details.
+
+Separately, compare single-hop against the optional second-hop behavior:
 
 ```bash
 uv run duckdb-knowledge-base evaluate-multi-hop \
@@ -200,17 +238,24 @@ settings. It reports:
 - MRR;
 - expected answer-term match rate;
 - average latency;
+- latency delta and percent change from single-hop;
 - follow-up execution count;
-- duplicate follow-up count;
+- duplicate follow-up count (an executed follow-up matching the initial query);
 - context-overflow count.
 
-The CLI needs a populated DuckDB index and reachable Ollama. The evaluator
-does not enable two-hop globally; it compares the in-process settings.
+Both commands need a populated DuckDB index and reachable Ollama. They compare
+in-process settings and do not change global defaults. The corpus contains
+illustrative conversation histories and assumes the expected files named in
+its `expected_sources`; adapt it to facts and filenames present in your index.
+Source matching accepts either the exact source path or its filename.
+Answer-term matching is a lexical smoke check, not an answer-correctness or
+unsupported-claim judge. Inspect the emitted per-case answers and sources
+against the original passages before drawing quality conclusions.
 
 ## Live test interpretation
 
-The current small fixture is not sufficient for global activation. Treat
-activation as justified only if a broader measurement set demonstrates:
+The included fixture is a starting point, not a representative benchmark.
+Treat activation as justified only if a broader measurement set demonstrates:
 
 - improved source Recall@K or MRR;
 - improved answer correctness;
@@ -223,9 +268,20 @@ activation as justified only if a broader measurement set demonstrates:
 A slower two-hop run that does not execute a follow-up or improve source
 metrics should remain disabled.
 
-## Query rewriting
+## Query rewriting controls and fallback
 
-Query rewriting is not implemented. The evidence-gap detector proposes the
-follow-up query directly and the application validates it. A rewrite stage
-would add another Ollama call and should remain separate until measured
-two-hop behavior is stable.
+Query rewriting is experimental and disabled by default. It runs only when
+`RAG_REWRITE_ENABLED=true` and a chat turn has history. Its controls are:
+
+- `RAG_REWRITE_MAX_CHARS`: maximum accepted standalone query length (default
+  `256`);
+- `RAG_REWRITE_MAX_TOKENS`: rewrite response token budget (default `128`).
+
+The rewriter receives no retrieved passages. It must return exactly one JSON
+object with one string field, `standalone_query`. Malformed or unexpected JSON,
+an empty or oversized result, or an Ollama request failure is logged and falls
+back to the original question. Query rewriting adds one chat-model call for
+eligible chat turns, so measure its quality and latency independently before
+enabling it beyond local experiments. The prompt asks for the smallest change
+needed to resolve references and to leave the question unchanged if the
+reference is unclear; this is a model instruction, not a semantic guarantee.

@@ -1,25 +1,85 @@
 {
+  "notes": [
+    "This corpus uses DuckDB_In_Action_Final_MotherDuck.pdf and 2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf.",
+    "Both source documents must be indexed for source-recall metrics to be meaningful.",
+    "Expected answer terms are lexical smoke checks, not a correctness or unsupported-claim score."
+  ],
   "cases": [
     {
-      "id": "entity-carry-forward",
+      "id": "duckdb-install-explicit",
+      "category": "standalone-question",
+      "question": "Does DuckDB require a traditional installation to run?",
+      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
+      "expected_answer_terms": ["installation", "executable"]
+    },
+    {
+      "id": "duckdb-install-pronoun",
       "category": "pronoun-resolution",
-      "question": "How many employees does the company founded by Ada have?",
-      "expected_sources": ["employees.pdf"],
-      "expected_answer_terms": ["employees"]
+      "history": [
+        {"role": "user", "content": "How does the book describe running DuckDB?"},
+        {
+          "role": "assistant",
+          "content": "It runs on major operating systems as an executable."
+        }
+      ],
+      "question": "Does it need a traditional setup?",
+      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
+      "expected_answer_terms": ["installation", "executable"]
     },
     {
-      "id": "standalone-follow-up",
-      "category": "standalone-follow-up",
-      "question": "Where was the company founded?",
-      "expected_sources": ["company.pdf"],
-      "expected_answer_terms": ["founded"]
+      "id": "bi-ticket-pronoun",
+      "category": "pronoun-resolution",
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "question": "What did users still need to do to get answers?",
+      "expected_sources": [
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "expected_answer_terms": ["ticket", "BI team"]
     },
     {
-      "id": "unrelated",
+      "id": "cross-source-synthesis",
+      "category": "multiple-sources",
+      "history": [
+        {
+          "role": "user",
+          "content": "How does DuckDB run, and what did early BI dashboards offer?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB can run as an executable; early BI dashboards supported filtering and drill-down."
+        }
+      ],
+      "question": "Compare how DuckDB is started with how early BI users obtained answers.",
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "expected_answer_terms": ["executable", "ticket"]
+    },
+    {
+      "id": "unanswerable-follow-up",
       "category": "unanswerable",
-      "question": "What is the recipe for pasta?",
-      "expected_sources": [],
-      "expected_answer_terms": ["does not contain"]
+      "history": [
+        {
+          "role": "user",
+          "content": "What did early interactive BI dashboards let users do?"
+        },
+        {
+          "role": "assistant",
+          "content": "They could filter results and drill into basic details."
+        }
+      ],
+      "question": "What was their favorite pasta recipe?",
+      "expected_sources": []
     }
   ]
 }

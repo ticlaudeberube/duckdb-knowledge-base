@@ -22,3 +22,13 @@ def test_evaluation_parser_accepts_corpus_path(tmp_path) -> None:
 
     assert args.command == "evaluate-multi-hop"
     assert args.corpus == corpus
+
+
+def test_chat_evaluation_parser_accepts_corpus_path(tmp_path) -> None:
+    parser = build_parser()
+    corpus = tmp_path / "chat-corpus.json"
+
+    args = parser.parse_args(["evaluate-chat", "--corpus", str(corpus)])
+
+    assert args.command == "evaluate-chat"
+    assert args.corpus == corpus

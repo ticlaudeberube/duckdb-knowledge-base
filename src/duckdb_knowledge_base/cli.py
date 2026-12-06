@@ -2,7 +2,7 @@ import argparse
 import json
 import logging
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from duckdb_knowledge_base.config import Settings
@@ -10,6 +10,8 @@ from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.evaluation import (
     calculate_metrics,
     compare_evaluations,
+    evaluation_case_results,
+    latency_comparison,
     load_evaluation_cases,
     run_evaluation,
 )
@@ -54,6 +56,15 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=Path("docs/evaluations/multi-hop-corpus.json"),
     )
+    evaluate_chat_parser = commands.add_parser(
+        "evaluate-chat",
+        help="Compare raw and conversation-contextualized chat retrieval",
+    )
+    evaluate_chat_parser.add_argument(
+        "--corpus",
+        type=Path,
+        default=Path("docs/evaluations/multi-hop-corpus.json"),
+    )
     return parser
 
 
@@ -62,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     settings = Settings.from_env()
 
-    if args.command == "evaluate-multi-hop":
+    if args.command in {"evaluate-multi-hop", "evaluate-chat"}:
         cases = load_evaluation_cases(args.corpus)
 
         def context_limit(case) -> int:
@@ -73,43 +84,113 @@ def main(argv: Sequence[str] | None = None) -> None:
                 * settings.prompt_chars_per_token,
             )
 
-        single_settings = replace(
-            settings,
-            multi_hop_enabled=False,
-            max_hops=1,
-        )
-        two_hop_settings = replace(
-            settings,
-            multi_hop_enabled=True,
-            max_hops=2,
-        )
         with ChunkStore(
             settings.database_path,
             settings.embedding_dimensions,
             settings.memory_limit,
             settings.retrieval_candidate_multiplier,
         ) as store:
-            single_pipeline = create_rag_pipeline(single_settings, store)
-            single_runs = run_evaluation(
-                cases,
-                lambda case: single_pipeline.ask(case.question),
-                context_limit_chars=context_limit,
+            if args.command == "evaluate-multi-hop":
+                single_settings = replace(
+                    settings,
+                    multi_hop_enabled=False,
+                    max_hops=1,
+                    rewrite_enabled=False,
+                )
+                two_hop_settings = replace(
+                    settings,
+                    multi_hop_enabled=True,
+                    max_hops=2,
+                    rewrite_enabled=False,
+                )
+                single_pipeline = create_rag_pipeline(single_settings, store)
+                single_runs = run_evaluation(
+                    cases,
+                    lambda case: single_pipeline.ask(case.question, history=case.history),
+                    context_limit_chars=context_limit,
+                )
+                two_hop_pipeline = create_rag_pipeline(two_hop_settings, store)
+                two_hop_runs = run_evaluation(
+                    cases,
+                    lambda case: two_hop_pipeline.ask(case.question, history=case.history),
+                    context_limit_chars=context_limit,
+                )
+            else:
+                if not any(case.history for case in cases):
+                    raise ValueError(
+                        "The chat evaluation corpus must include history for at least one case"
+                    )
+                baseline_settings = replace(
+                    settings,
+                    multi_hop_enabled=False,
+                    max_hops=1,
+                    rewrite_enabled=False,
+                )
+                contextualized_settings = replace(
+                    settings,
+                    multi_hop_enabled=False,
+                    max_hops=1,
+                    rewrite_enabled=True,
+                )
+                baseline_pipeline = create_rag_pipeline(baseline_settings, store)
+                baseline_runs = run_evaluation(
+                    cases,
+                    lambda case: baseline_pipeline.ask(case.question, history=case.history),
+                    context_limit_chars=context_limit,
+                )
+                contextualized_pipeline = create_rag_pipeline(contextualized_settings, store)
+                contextualized_runs = run_evaluation(
+                    cases,
+                    lambda case: contextualized_pipeline.ask(
+                        case.question,
+                        history=case.history,
+                    ),
+                    context_limit_chars=context_limit,
+                )
+
+        if args.command == "evaluate-chat":
+            baseline_metrics = calculate_metrics(cases, baseline_runs)
+            contextualized_metrics = calculate_metrics(cases, contextualized_runs)
+            print(
+                json.dumps(
+                    {
+                        "comparison": {
+                            "recall_at_k_delta": (
+                                contextualized_metrics.recall_at_k - baseline_metrics.recall_at_k
+                            ),
+                            "mrr_delta": (
+                                contextualized_metrics.reciprocal_rank
+                                - baseline_metrics.reciprocal_rank
+                            ),
+                            "answer_term_rate_delta": (
+                                contextualized_metrics.expected_answer_term_rate
+                                - baseline_metrics.expected_answer_term_rate
+                            ),
+                            "latency": latency_comparison(
+                                baseline_metrics,
+                                contextualized_metrics,
+                            ),
+                        },
+                        "baseline": {
+                            "metrics": asdict(baseline_metrics),
+                            "cases": evaluation_case_results(cases, baseline_runs),
+                        },
+                        "contextualized": {
+                            "metrics": asdict(contextualized_metrics),
+                            "cases": evaluation_case_results(cases, contextualized_runs),
+                        },
+                    },
+                    indent=2,
+                )
             )
-            two_hop_pipeline = create_rag_pipeline(two_hop_settings, store)
-            two_hop_runs = run_evaluation(
-                cases,
-                lambda case: two_hop_pipeline.ask(case.question),
-                context_limit_chars=context_limit,
-            )
+            return
 
         single_metrics = calculate_metrics(cases, single_runs)
         two_hop_metrics = calculate_metrics(cases, two_hop_runs)
-        print(
-            json.dumps(
-                compare_evaluations(single_metrics, two_hop_metrics),
-                indent=2,
-            )
-        )
+        comparison: dict[str, object] = compare_evaluations(single_metrics, two_hop_metrics)
+        comparison["single_hop_cases"] = evaluation_case_results(cases, single_runs)
+        comparison["two_hop_cases"] = evaluation_case_results(cases, two_hop_runs)
+        print(json.dumps(comparison, indent=2))
         return
 
     with ChunkStore(

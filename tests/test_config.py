@@ -7,9 +7,13 @@ from duckdb_knowledge_base.config import Settings
 
 @pytest.fixture(autouse=True)
 def isolate_multi_hop_environment(monkeypatch):
+    monkeypatch.setattr("duckdb_knowledge_base.config.load_dotenv", lambda: None)
     monkeypatch.setenv("RAG_MULTI_HOP_ENABLED", "false")
     monkeypatch.setenv("RAG_MAX_HOPS", "1")
     monkeypatch.setenv("RAG_FOLLOW_UP_MAX_CHARS", "256")
+    monkeypatch.setenv("RAG_REWRITE_ENABLED", "false")
+    monkeypatch.setenv("RAG_REWRITE_MAX_CHARS", "256")
+    monkeypatch.setenv("RAG_REWRITE_MAX_TOKENS", "128")
 
 
 def test_default_ingestion_folder(monkeypatch, tmp_path: Path) -> None:
@@ -57,12 +61,18 @@ def test_multi_hop_settings_are_disabled_by_default(monkeypatch, tmp_path: Path)
     monkeypatch.delenv("RAG_MULTI_HOP_ENABLED", raising=False)
     monkeypatch.delenv("RAG_MAX_HOPS", raising=False)
     monkeypatch.delenv("RAG_FOLLOW_UP_MAX_CHARS", raising=False)
+    monkeypatch.delenv("RAG_REWRITE_ENABLED", raising=False)
+    monkeypatch.delenv("RAG_REWRITE_MAX_CHARS", raising=False)
+    monkeypatch.delenv("RAG_REWRITE_MAX_TOKENS", raising=False)
 
     settings = Settings.from_env()
 
     assert settings.multi_hop_enabled is False
     assert settings.max_hops == 1
     assert settings.follow_up_max_chars == 256
+    assert settings.rewrite_enabled is False
+    assert settings.rewrite_max_chars == 256
+    assert settings.rewrite_max_tokens == 128
 
 
 def test_multi_hop_settings_accept_valid_overrides(monkeypatch, tmp_path: Path) -> None:
@@ -76,3 +86,16 @@ def test_multi_hop_settings_accept_valid_overrides(monkeypatch, tmp_path: Path) 
     assert settings.multi_hop_enabled is True
     assert settings.max_hops == 2
     assert settings.follow_up_max_chars == 128
+
+
+def test_query_rewrite_settings_accept_valid_overrides(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_REWRITE_ENABLED", "true")
+    monkeypatch.setenv("RAG_REWRITE_MAX_CHARS", "192")
+    monkeypatch.setenv("RAG_REWRITE_MAX_TOKENS", "64")
+
+    settings = Settings.from_env()
+
+    assert settings.rewrite_enabled is True
+    assert settings.rewrite_max_chars == 192
+    assert settings.rewrite_max_tokens == 64

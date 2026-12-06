@@ -94,13 +94,28 @@ uv run duckdb-knowledge-base evaluate-multi-hop \
   --corpus docs/evaluations/multi-hop-corpus.json
 ```
 
-The command compares single-hop and two-hop runs using the same DuckDB index and
-reports source recall, MRR, answer-term matching, latency, follow-up count,
-duplicate follow-up count, and context-overflow count.
+Compare raw-question and history-contextualized retrieval separately:
+
+```bash
+uv run duckdb-knowledge-base evaluate-chat \
+  --corpus docs/evaluations/multi-hop-corpus.json
+```
+
+`evaluate-multi-hop` compares single-hop and two-hop runs with rewriting disabled.
+`evaluate-chat` compares raw and history-contextualized queries with multi-hop
+disabled. Both use the same DuckDB index and report summary metrics, latency
+deltas, and per-case answers and retrieval diagnostics.
 
 The same conversation history is available in the Streamlit interface. Sessions
 are stored in the configured DuckDB database and recent complete turn pairs are
 bounded by `RAG_HISTORY_TURNS`.
+
+Conversation history helps the answer model interpret follow-up messages. By
+default, initial retrieval uses only the latest question; set
+`RAG_REWRITE_ENABLED=true` to experiment with contextualizing chat questions
+before retrieval. Optional multi-hop retrieval can independently issue one
+history-informed follow-up search when it detects missing evidence. See the
+[Multi-Hop Retrieval Usage](docs/multi-hop-usage.md) guide for details.
 
 DuckDB creates a persistent cosine HNSW index for vector candidates and uses
 DuckDB FTS/BM25 for keyword candidates. HNSW persistence is experimental in
@@ -122,7 +137,10 @@ sufficient RAM. The default is `4GB`.
 | `OLLAMA_NUM_PREDICT` | `512` | Maximum generated tokens |
 | `OLLAMA_HOST` | `http://localhost:11434` | Ollama URL for direct local runs |
 | `OLLAMA_HOST_DOCKER` | `http://host.docker.internal:11434` | Ollama URL from Compose |
-| `RAG_HISTORY_TURNS` | `4` | Complete recent conversation turn pairs sent to the answer model |
+| `RAG_HISTORY_TURNS` | `4` | Recent conversation turn pairs supplied to chat stages |
+| `RAG_REWRITE_ENABLED` | `false` | Contextualize chat follow-up queries before initial retrieval |
+| `RAG_REWRITE_MAX_CHARS` | `256` | Maximum accepted standalone-query length |
+| `RAG_REWRITE_MAX_TOKENS` | `128` | Rewrite model response token budget |
 | `RAG_TOP_K` | `6` | Default number of retrieved passages |
 | `RAG_TOP_K_OPTIONS` | `3,4,5,6,8,10` | Streamlit retrieval passage choices |
 | `RAG_CHUNK_SIZE` | `1000` | Characters per text chunk |
