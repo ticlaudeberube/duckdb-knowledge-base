@@ -14,9 +14,28 @@ Start here for the DuckDB Knowledge Base documentation.
 
 ## Plans
 
+Plans live in `docs/plans/` and are named `NN-<name>-plan.md`. The number is
+the file's position in the documentation hierarchy, not the delivery order.
+
 - [Roadmap](./roadmap.md) — ordered project work, dependencies, and completion
   gates.
-- [Whole-project review plan](./plans/whole-project-review-plan.md) — review
-  scope and review/reporting process.
-- [Multi-turn chat and multi-hop RAG](./plans/multi-hop-chat-plan.md) — scoped
-  design and staged implementation plan.
+- [Plan 01: Whole-project review](./plans/01-whole-project-review-plan.md) —
+  review scope and review/reporting process.
+- [Plan 02: Multi-turn chat and multi-hop RAG](./plans/02-multi-hop-chat-plan.md)
+  — scoped design and staged implementation plan.
+- [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
+  — stage telemetry, benchmark comparison, and per-upgrade guardrails.
+- [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md) — incremental
+  ingestion, batched embeddings, RRF, streaming, and diagnostics.
+- [Plan 05: Incremental SHA-256 ingestion](./plans/05-incremental-sha256-ingestion-plan.md)
+  — hash tracking, change classification, and deletion sync.
+- [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md) —
+  DuckDB-native cache with corpus-version invalidation.
+- [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
+  — CPU-friendly rerank stage after hybrid retrieval.
+- [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
+  — small search children mapped to bounded parent context.
+- [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
+  — MCP tools and interactive source inspection.
+- [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
+  — gated property-graph indexing and retrieval.

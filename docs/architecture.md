@@ -395,7 +395,7 @@ arbitrary retrieval loops are not implemented.
 
 See [Multi-hop retrieval usage](./multi-hop-usage.md) for enablement,
 runtime flow, stopping rules, live evaluation, and activation criteria.
-The [multi-hop chat implementation plan](./plans/multi-hop-chat-plan.md) contains
+The [multi-hop chat implementation plan](./plans/02-multi-hop-chat-plan.md) contains
 the phased design, evaluation gates, rollout sequence, and risks.
 
 ## Streamlit Application Architecture
