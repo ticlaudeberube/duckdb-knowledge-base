@@ -32,7 +32,9 @@ def test_ask_returns_chunk_provenance(monkeypatch):
                 )
             ]
 
-    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.providers.ollama.Client", lambda **_kwargs: FakeClient()
+    )
 
     settings = SimpleNamespace(
         ollama_host="http://localhost:11434",
@@ -59,7 +61,9 @@ def test_ask_reports_ollama_embedding_failure(monkeypatch):
         def embed(self, **_kwargs):
             raise ollama.RequestError("Ollama unavailable")
 
-    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.providers.ollama.Client", lambda **_kwargs: FakeClient()
+    )
 
     settings = SimpleNamespace(
         ollama_host="http://localhost:11434",
@@ -87,7 +91,9 @@ def test_ask_reports_ollama_chat_failure(monkeypatch):
         def search_with_ids(self, _question, _embedding, _top_k):
             return []
 
-    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.providers.ollama.Client", lambda **_kwargs: FakeClient()
+    )
 
     settings = SimpleNamespace(
         ollama_host="http://localhost:11434",
@@ -449,7 +455,9 @@ def test_ollama_query_rewriter_validates_structured_output(monkeypatch, caplog):
                 )
             )
 
-    monkeypatch.setattr("duckdb_knowledge_base.rag.ollama.Client", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr(
+        "duckdb_knowledge_base.providers.ollama.Client", lambda **_kwargs: FakeClient()
+    )
     rewriter = OllamaQueryRewriter(
         "http://localhost:11434",
         "test-chat",
@@ -470,7 +478,7 @@ def test_ollama_query_rewriter_validates_structured_output(monkeypatch, caplog):
             return SimpleNamespace(message=SimpleNamespace(content='{"query":"not valid"}'))
 
     monkeypatch.setattr(
-        "duckdb_knowledge_base.rag.ollama.Client",
+        "duckdb_knowledge_base.providers.ollama.Client",
         lambda **_kwargs: MalformedClient(),
     )
     malformed_rewriter = OllamaQueryRewriter(
@@ -490,7 +498,7 @@ def test_ollama_query_rewriter_logs_and_falls_back_on_request_failure(monkeypatc
             raise ollama.RequestError("Ollama unavailable")
 
     monkeypatch.setattr(
-        "duckdb_knowledge_base.rag.ollama.Client",
+        "duckdb_knowledge_base.providers.ollama.Client",
         lambda **_kwargs: FailedClient(),
     )
     rewriter = OllamaQueryRewriter(

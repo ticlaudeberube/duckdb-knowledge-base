@@ -102,7 +102,7 @@ def test_unrelated_query_corpus_is_answered_as_insufficient(monkeypatch, tmp_pat
         store.refresh_fts_index()
 
         monkeypatch.setattr(
-            "duckdb_knowledge_base.rag.ollama.Client",
+            "duckdb_knowledge_base.providers.ollama.Client",
             lambda **_kwargs: FakeClient(),
         )
         settings = SimpleNamespace(

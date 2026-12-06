@@ -23,6 +23,10 @@ def test_repository_evaluation_corpus_covers_chat_context_and_multiple_sources()
         "pronoun-resolution",
         "multiple-sources",
         "unanswerable",
+        "keyword-only",
+        "semantic-only",
+        "mixed",
+        "two-hop",
     }
     assert any(case.history for case in cases)
     assert any(len(case.expected_sources) > 1 for case in cases)

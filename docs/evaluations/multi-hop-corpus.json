@@ -66,6 +66,47 @@
       "expected_answer_terms": ["executable", "ticket"]
     },
     {
+      "id": "duckdb-keyword-install",
+      "category": "keyword-only",
+      "question": "What is DuckDB's executable behavior?",
+      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
+      "expected_answer_terms": ["executable", "installation"]
+    },
+    {
+      "id": "duckdb-semantic-portability",
+      "category": "semantic-only",
+      "question": "Can the database run without platform-specific setup steps?",
+      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
+      "expected_answer_terms": ["executable", "operating systems"]
+    },
+    {
+      "id": "bi-mixed-ticket-workflow",
+      "category": "mixed",
+      "question": "Why did self-service dashboards still require submitting a ticket for BI answers?",
+      "expected_sources": ["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"],
+      "expected_answer_terms": ["ticket", "BI team"]
+    },
+    {
+      "id": "cross-source-two-hop",
+      "category": "two-hop",
+      "history": [
+        {
+          "role": "user",
+          "content": "How do DuckDB and traditional BI workflows differ?"
+        },
+        {
+          "role": "assistant",
+          "content": "DuckDB runs as an executable, while early BI workflows could require a request to the BI team."
+        }
+      ],
+      "question": "What execution and answer-request limitations are described in both sources?",
+      "expected_sources": [
+        "DuckDB_In_Action_Final_MotherDuck.pdf",
+        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
+      ],
+      "expected_answer_terms": ["executable", "ticket"]
+    },
+    {
       "id": "unanswerable-follow-up",
       "category": "unanswerable",
       "history": [

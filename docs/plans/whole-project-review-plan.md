@@ -119,7 +119,7 @@ chat, conversation, contextualization, and second-hop work were added.
 
 1. **Finding ID:** F-009
 2. **Severity:** Minor
-3. **Status:** Open
+3. **Status:** Fixed
 4. **Affected component:** `rag.py`, `app.py`, and `ingestion.py`
 5. **Reproducible behavior or evidence:** Retrieval, Ollama integrations, chat
    orchestration, and multi-hop behavior share `rag.py`; Streamlit presentation
@@ -133,6 +133,9 @@ chat, conversation, contextualization, and second-hop work were added.
 8. **Verification test:** Preserve behavior with focused tests around the public
    CLI/UI commands and protocol-based fakes; avoid refactors that require live
    Ollama or Docling.
+   Verified: Ollama evidence-gap, rewriting, embedding, and answer providers now
+   live in `providers.py`; `rag.py` retains orchestration and backward-compatible
+   exports. Provider and pipeline tests pass offline.
 9. **Milestone or follow-up owner:** Phase 2 and Phase 3 maintainability work.
 
 #### F-010
