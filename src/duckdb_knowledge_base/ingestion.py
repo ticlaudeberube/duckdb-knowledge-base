@@ -113,19 +113,95 @@ class DoclingDocumentExtractor:
         return result.document.export_to_markdown()
 
 
+class PyMuPDF4LLMExtractor:
+    """PyMuPDF4LLM backend — clean Markdown without heavy ML dependencies.
+
+    Built directly on top of PyMuPDF (fitz), so it runs fast on any CPU and
+    requires no Docling/PyTorch installation. Outputs inferred headings,
+    lists, and tables suitable for RAG ingestion.
+
+    Margins crop page headers/footers (top/right/bottom/left in points) so
+    running headers and page numbers do not pollute the extracted text.
+    """
+
+    def __init__(self, margins: tuple[int, int, int, int] = (0, 50, 0, 50)) -> None:
+        self._margins = margins
+
+    def extract(self, filepath: Path) -> str:
+        try:
+            import pymupdf4llm
+        except ImportError as error:
+            raise RuntimeError(
+                "pymupdf4llm is unavailable. Install it with `uv sync`."
+            ) from error
+
+        page_chunks = pymupdf4llm.to_markdown(
+            str(filepath),
+            margins=self._margins,
+            page_chunks=True,
+        )
+        pages: list[str] = []
+        for chunk in page_chunks:
+            text = _chunk_text(chunk).strip()
+            page_number = _chunk_page(chunk) + 1
+            if text:
+                pages.append(f"## Page {page_number}\n{text}")
+        return "\n\n".join(pages)
+
+
+def _chunk_text(chunk: object) -> str:
+    """Return the text from a pymupdf4llm PageChunk (dict or namedtuple)."""
+    if hasattr(chunk, "text"):
+        return chunk.text
+    return chunk["text"]  # type: ignore[no-any-return]
+
+
+def _chunk_page(chunk: object) -> int:
+    """Return the zero-based page number from a pymupdf4llm PageChunk."""
+    if hasattr(chunk, "metadata"):
+        metadata = chunk.metadata
+    else:
+        metadata = chunk["metadata"]  # type: ignore[index]
+    if isinstance(metadata, dict):
+        return int(metadata.get("page", 0))
+    return 0
+
+
 class PyMuPDFDocumentExtractor:
     """PyMuPDF backend, the direct macOS path.
 
+    PDFs are extracted with :class:`PyMuPDF4LLMExtractor` when it is
+    importable, producing clean Markdown with inferred headings, lists, and
+    tables. Images and other formats fall back to the native PyMuPDF path.
     The backend is named explicitly so that the extraction record can state
-    which produced a given buffer, instead of inferring it from the platform
-    after the fact.
+    which produced a given buffer.
     """
+
+    def __init__(self) -> None:
+        self._pymupdf4llm = None
+        try:
+            self._pymupdf4llm = PyMuPDF4LLMExtractor()
+        except Exception as error:  # noqa: BLE001 - import/init may vary
+            LOGGER.warning(
+                "pymupdf4llm is unavailable (%s); falling back to raw PyMuPDF "
+                "text extraction for PDFs.",
+                error,
+            )
 
     def extract(self, filepath: Path) -> str:
         suffix = filepath.suffix.lower()
         if suffix in {".txt", ".md", ".docx"}:
             return NativeDocumentExtractor().extract(filepath)
         if suffix == ".pdf":
+            if self._pymupdf4llm is not None:
+                try:
+                    return self._pymupdf4llm.extract(filepath)
+                except Exception as error:  # noqa: BLE001 - fallback must cover
+                    LOGGER.warning(
+                        "pymupdf4llm failed for %s (%s); using raw PyMuPDF fallback",
+                        filepath,
+                        error,
+                    )
             return extract_pdf_text(filepath)
         return extract_image_text(filepath)
 

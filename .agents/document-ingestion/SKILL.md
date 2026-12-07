@@ -12,9 +12,11 @@ Follow these rules whenever modifying file parsing, OCR backends, supported form
   (`auto` | `docling` | `pymupdf`) and resolved in `extraction.py`:
   - **Docling**: rich Markdown with real `#` headings, pipe tables with separator
     rows, and fenced code blocks.
-  - **PyMuPDF + Apple Vision OCR**: page-delimited plain text whose only headings
-    are the synthetic `## Page N` markers, and whose rendered table rows are
-    frequently mangled into one column per line.
+  - **PyMuPDF4LLM + Apple Vision OCR**: clean Markdown with inferred headings,
+    lists, and tables (via `pymupdf4llm.to_markdown()`), page-delimited with
+    `## Page N` markers. Runs on any CPU without heavy PyTorch/Docling
+    dependencies. Rendered table rows are still frequently split into one column
+    per line when `page_chunks` is not used.
   The two are **not** interchangeable. Any code that reasons about headings or
   tables must use the shared helpers in `chunking.py`
   (`count_content_headings()`, `count_table_lines()`,
@@ -24,10 +26,14 @@ Follow these rules whenever modifying file parsing, OCR backends, supported form
   downgrades, and is used only on read paths.
 - **Fallback Is Per-Document**: `RoutedDocumentExtractor` prefers Docling when it
   is importable and falls back to the native path on a per-file basis, so one bad
-  document does not switch the backend for the whole corpus.
+  document does not switch the backend for the whole corpus. PyMuPDF4LLM is tried
+  first for PDFs within the native path, falling back to raw PyMuPDF text +
+  Vision OCR if it fails.
 - **Optional Import Isolation**: Guard macOS-only imports (`ocrmac`) and
   Linux/Docker-only imports (`docling`) behind platform checks or lazy imports so
-  `pytest` and CLI startup never crash on missing platform libraries.
+  `pytest` and CLI startup never crash on missing platform libraries. `pymupdf4llm`
+  is imported lazily inside `PyMuPDF4LLMExtractor` so a missing package does not
+  crash startup.
 
 ## 2. File Handling & Idempotency
 - **Supported Extensions**: `SUPPORTED_EXTENSIONS` in `ingestion.py` is the single

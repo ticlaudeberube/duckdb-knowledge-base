@@ -111,7 +111,7 @@ def describe_backend(backend: ExtractionBackend) -> str:
     """Return a human-readable description of where ``backend`` runs."""
     if backend is ExtractionBackend.DOCLING:
         return "Docling (Docker/Linux)"
-    return f"PyMuPDF + Apple Vision OCR ({platform.system()})"
+    return f"PyMuPDF4LLM + Apple Vision OCR ({platform.system()})"
 
 
 def buffer_directory(root: Path, backend: ExtractionBackend) -> Path:
