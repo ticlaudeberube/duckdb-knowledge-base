@@ -8,6 +8,20 @@
         "--db-path",
         "${workspaceFolder}/data/rag.duckdb"
       ]
+    },
+    "docling": {
+      "command": "uvx",
+      "args": ["--from=docling-mcp", "docling-mcp-server"],
+      "timeout": 300
+    },
+     "duckdb-rag-audit": {
+      "command": "uvx",
+      "args": [
+        "mcp-server-motherduck",
+        "--db-path",
+        "/claude/Documents/workspace/demos/duckdb-knowledge-base/data/rag.duckdb"
+      ],
+      "timeout": 60
     }
   }
 }

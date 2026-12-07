@@ -8,6 +8,8 @@ Start here for the DuckDB Knowledge Base documentation.
   ingestion, and deployment.
 - [Embedding strategy](./embedding-strategy.md) — chunking, Ollama task prefixes,
   vector dimensions, hybrid retrieval, and reindex requirements.
+- [Extraction backends](./extraction-backends.md) — Docling versus PyMuPDF,
+  per-backend Markdown buffers, profiling, and the quality gate.
 - [Multi-hop retrieval usage](./multi-hop-usage.md) — chat query contextualization,
   second-hop enablement, runtime flow, stop rules, evaluation, and interpretation.
 - [README](../README.md) — setup, configuration, and everyday CLI/web usage.
@@ -46,3 +48,9 @@ the file's position in the documentation hierarchy, not the delivery order.
   — heading, code-block, and table-aware splitting.
 - [Plan 13: Backup, doctor, and compaction CLI](./plans/13-backup-doctor-compaction-plan.md)
   — safe snapshots, read-only diagnostics, and index compaction.
+- [Plan 14: Markdown buffer, profiling agent, and audit](./plans/14-markdown-buffer-profiler-audit-plan.md)
+  — reviewable Markdown extraction stage, per-document chunk geometry, and a
+  read-only retrieval audit.
+- [Plan 15: Metadata filtering, contextual summaries, and quality gate](./plans/15-metadata-contextual-quality-gate-plan.md)
+  — source eligibility filtering, an upstream quality gate, and optional local
+  contextual summaries.

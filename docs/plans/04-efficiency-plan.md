@@ -29,6 +29,14 @@
 - [ ] **1.4 Offline Tests (`pytest-testing-standards`)**
   - Add `tmp_path` tests for first ingest, unchanged second ingest, one modified file, one deleted file, failed extraction retention, and concurrent hash-change protection.
   - Assert unchanged runs perform `0` extractor and embedding calls and make no HNSW/FTS rebuild calls.
+- [ ] **1.5 Markdown Extraction Buffer (`document-ingestion`)**
+  - Add the reviewable Markdown extraction stage and the per-document chunk
+    geometry from [plan 14](./14-markdown-buffer-profiler-audit-plan.md).
+  - Reuse this phase's NEW/MODIFIED/DELETED classification and skip rule for
+    the buffer rather than adding a second incremental path.
+  - Keep the buffer, the profiling agent, and the parent/child topology behind
+    the Phase 1 measurement gates; the flat splitter stays the default until
+    the upgrade meets its budget.
 
 ---
 

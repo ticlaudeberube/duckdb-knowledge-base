@@ -9,9 +9,11 @@ Local RAG app using Python 3.11+ (`uv`), DuckDB (HNSW + FTS/BM25), Ollama (`nomi
 
 ## Skills & Conventions
 Skills live in `.agents/<skill-name>/SKILL.md`:
+- `python-standards`: Follow for Python 3.11+ typing, `uv`/`ruff` workflows, platform-guarded imports, and typed config handling.
 - `architecture-standards`: Follow for SOLID, Lean, and module boundary rules.
 - `duck-db-rag-storage`: Follow for DuckDB schemas, HNSW persistence, FTS/BM25, and connection lifecycles.
 - `document-ingestion`: Follow for Docling vs. macOS Vision OCR parity, file validation, and chunking.
+- `ingestion-pipeline`: Guides development, debugging, and maintenance of the end-to-end document ingestion pipeline for duckdb-knowledge-base .
 - `docker-and-ollama-ops`: Follow for Docker/Compose and Ollama host resolution.
 - `pytest-testing-standards`: Follow for offline `pytest` suites, `tmp_path` DuckDB tests, and deterministic fakes.
 - Check `docs/` before introducing new dependencies or changing ingestion/retrieval pipelines.

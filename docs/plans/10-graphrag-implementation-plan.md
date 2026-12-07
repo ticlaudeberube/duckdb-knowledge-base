@@ -75,6 +75,16 @@ CREATE TABLE IF NOT EXISTS kg_relationships (
 > declares `id BIGINT PRIMARY KEY DEFAULT nextval('chunks_id_seq')`, and
 > `ChunkSearchResult.chunk_id` is an `int`. Using `VARCHAR` would break the
 > provenance link and require a lossy conversion.
+>
+> **The binding must follow the active index unit.** The `BIGINT` type above
+> describes the *current* schema, where the indexed unit is a row in `chunks`.
+> [Plan 08](./08-parent-child-contextual-chunking-plan.md) replaces those rows
+> with `child_chunks`, whose `child_id` is `VARCHAR`, and
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md) keeps the same
+> parent/child units. Once plan 08 lands, `kg_relationships.chunk_id` must
+> reference `child_chunks.child_id` and therefore be `VARCHAR`. Decide the
+> column type in the same milestone that changes the index unit, so the
+> provenance link is never split across two schemas.
 
 -- 4. Vector index on entity names + descriptions for fast query-time anchor matching
 CREATE INDEX IF NOT EXISTS kg_entities_hnsw_idx
@@ -266,3 +276,8 @@ RAG_GRAPH_SIMILARITY_THRESHOLD=0.92
 > (efficiency plan, Phase 3) for the chunk-boosting merge, and it needs a
 > working `duckpgq` install. On Intel macOS a direct `uv` install cannot load
 > `duckpgq`; use the Docker path or the CTE traversal fallback.
+>
+> **Interaction with [plan 15](./15-metadata-contextual-quality-gate-plan.md).**
+> Graph candidates must pass the same source eligibility filter as the vector
+> and BM25 candidates before they are merged into the candidate list. A
+> quarantined document must not re-enter retrieval through the graph path.

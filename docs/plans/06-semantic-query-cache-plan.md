@@ -66,6 +66,21 @@ def get_corpus_version(con) -> str:
 > **Dependency:** this requires plan 05 (`indexed_documents`) to land first, or
 > an explicit `corpus_version` value stored in the existing `rag_metadata`
 > table and updated on every successful ingest.
+>
+> **Interaction with
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md).** Plan 14 keeps the
+> `indexed_documents` table and its `indexed_at` column, and adds only
+> nullable columns, so the `corpus_version` derivation above continues to
+> work. A manual edit to a Markdown buffer file re-indexes that document and
+> updates its `indexed_at`, which invalidates the cache automatically. If
+> plan 14's buffer becomes the canonical corpus, `corpus_version` must be
+> derived from the buffer state rather than from the source files.
+>
+> **Dependency on [plan 15](./15-metadata-contextual-quality-gate-plan.md).**
+> Plan 15 adds a metadata filter to the retrieval call. A cached answer
+> produced under one filter must not be served for a query with a different
+> filter, so the cache key must include the filter, or the cache must be
+> bypassed whenever a filter is active.
 
 ### Step B: Lookup Before LLM Generation
 1. Embed incoming standalone query with `search_query: <query>`.

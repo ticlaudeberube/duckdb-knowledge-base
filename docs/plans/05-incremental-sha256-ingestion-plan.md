@@ -90,6 +90,26 @@ def compute_sha256(file_path: Path) -> str:
 > `hnsw_compact_index`, not `compact_hnsw_index`. The `vss` extension must be
 > loaded first, which `ChunkStore.__init__` already does.
 
+> **Extension by [plan 14](./14-markdown-buffer-profiler-audit-plan.md).** The
+> table above keeps its five columns exactly as defined here. Plan 14 adds
+> `agent_profile`, `agent_rationale`, and `ingestion_ms` as nullable columns
+> through `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so this plan's DDL stays
+> valid on its own and no migration is required for the additive columns.
+>
+> Plan 14 also introduces a `extracted_documents` table for its Markdown
+> extraction buffer, and applies the same NEW/MODIFIED/DELETED classification
+> to that buffer: an unchanged source is skipped, a modified buffer file is
+> re-indexed on its own, and a deleted source purges its buffer file and row.
+> The classification algorithm is reused, not replaced.
+>
+> **Extension by [plan 15](./15-metadata-contextual-quality-gate-plan.md).**
+> Plan 15 adds governance columns (`doc_type`, `freshness_date`,
+> `quality_score`, `is_active`, `review_status`) to this table through
+> additive `ALTER TABLE` statements, so the five columns above stay valid on
+> their own. A document quarantined by plan 15's quality gate still gets an
+> `indexed_documents` row — with `is_active = FALSE` — so it remains part of
+> this classification and can be restored after a manual edit.
+
 ---
 
 ## 4. Configuration & CLI Flags

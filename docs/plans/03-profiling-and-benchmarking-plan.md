@@ -74,6 +74,25 @@ Instrument both ingestion and retrieval using consistent keys:
 * **Query / Retrieval:** `cache_lookup_ms`, `query_embed_ms`, `vector_fts_ms`, `graph_traverse_ms`, `rerank_ms`, `llm_generate_ms`
 * **Counters:** `cache_hit`, `candidate_count`, `final_context_chars`, `graph_nodes_traversed`
 
+> **Stage names added by
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md).** Its extraction stage
+> records `extract_ms` and its profiling agent records `profile_ms`. Both are
+> ingestion-side names and must be added to `INGESTION_STAGES` in
+> `src/duckdb_knowledge_base/telemetry.py`. The persisted `extraction_ms` and
+> `ingestion_ms` columns are DuckDB aggregations, not telemetry stage names.
+> Plan 14's settings (`RAG_MARKDOWN_DIR`, `RAG_AGENT_MODE`,
+> `RAG_OCR_LANGUAGES`, `RAG_TABLE_MODE`) must also appear in
+> `config_snapshot()` so every report stays self-describing.
+>
+> **Stage and settings added by
+> [plan 15](./15-metadata-contextual-quality-gate-plan.md).** Its quality gate
+> records `quality_gate_ms` as an ingestion-side stage name, and its settings
+> (`RAG_QUALITY_GATE_MIN_SCORE`, `RAG_CONTEXTUAL_RETRIEVAL`,
+> `RAG_DEFAULT_MIN_QUERY_QUALITY`, `RAG_METADATA_FILTER_ENABLED`) must appear
+> in `config_snapshot()`. A filtered run and an unfiltered run are different
+> measurements, so the filter state has to be visible in the report for the
+> comparison to mean anything.
+
 The retrieval stages map onto the existing `RAGPipeline.ask()` boundaries in
 `src/duckdb_knowledge_base/rag.py`:
 

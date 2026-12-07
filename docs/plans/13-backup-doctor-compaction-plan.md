@@ -62,6 +62,29 @@ Runs non-destructive integrity and consistency diagnostics across all tables and
 > The graph tables (`kg_entities`, `kg_relationships`) only exist once
 > [plan 10](./10-graphrag-implementation-plan.md) lands; check them only when
 > they are present.
+>
+> **Operate on the active table set, not a fixed schema.** The checks above are
+> written against the legacy `chunks` table. Once
+> [plan 08](./08-parent-child-contextual-chunking-plan.md) lands, the indexed
+> units are `child_chunks` joined to `parent_chunks`; once
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md) lands, there is also
+> an `extracted_documents` table. `doctor`, `stats`, and `compact` must
+> discover which tables are present and check the units that are actually
+> indexed, rather than assuming one fixed layout. The same read-only
+> connection entry point must be shared with the audit view in
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md), because
+> `ChunkStore.__init__` runs `CREATE TABLE IF NOT EXISTS`,
+> `CREATE INDEX IF NOT EXISTS`, and `CREATE SEQUENCE IF NOT EXISTS` and so
+> cannot serve a read-only check.
+>
+> **Interaction with [plan 15](./15-metadata-contextual-quality-gate-plan.md).**
+> Plan 15 adds a source eligibility filter and a quality gate that can leave a
+> document indexed in the metadata but without chunks. `doctor` should report
+> quarantined documents as a health signal rather than as an error, and
+> `compact` must not drop the rows of a quarantined document — only its
+> chunks. The vector-dimension parity check must inspect the units that are
+> actually indexed, which after plan 08 are `child_chunks` rather than
+> `chunks`.
 
 ### E. `duckdb-knowledge-base compact`
 Reclaims disk space and eliminates HNSW/FTS delete tombstones:

@@ -72,10 +72,12 @@ the documentation hierarchy, not the delivery order.
 
 - [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md)
 - [Plan 05: Incremental SHA-256 ingestion and deletion sync](./plans/05-incremental-sha256-ingestion-plan.md)
+- [Plan 14: Markdown buffer, profiling agent, and retrieval audit](./plans/14-markdown-buffer-profiler-audit-plan.md)
+- [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
 - [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md)
 - [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
-- [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
 - [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
+- [Plan 15: Metadata filtering, contextual summaries, and quality gate](./plans/15-metadata-contextual-quality-gate-plan.md)
 - [Plan 13: Backup, doctor, and compaction CLI](./plans/13-backup-doctor-compaction-plan.md)
 - [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
 - [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
@@ -89,7 +91,23 @@ The numbering is the file's position in the documentation hierarchy, not the
 delivery order. Plans 11 to 13 are numbered last but slot into the phases
 they serve: plan 12 refines the chunking strategy that plan 08 builds on,
 plan 13 supplies the `doctor` diagnostics that Phase 10 calls for, and plan 11
-turns the manual `benchmark-diff` workflow into an automated gate.
+turns the manual `benchmark-diff` workflow into an automated gate. Plan 14
+adds a reviewable Markdown extraction stage and a per-document chunk geometry
+in Phase 3, extends the parent-child chunking of Phase 8, and supplies the
+read-only audit view that Phase 10 shows. Plan 15 adds source eligibility
+filtering and an upstream quality gate in Phase 5, and the optional contextual
+summaries in Phase 8.
+
+> **Ordering correction applied after the backend-separation work.** Plan 15
+> contributes to Phase 5, which precedes Phase 6 (plan 06) and Phase 7 (plan
+> 07), so plan 15 now sits *before* both in the pending list. The ordering is
+> not cosmetic: plan 06's cache key must include the active filter, and the
+> filter is plan 15's. Enabling the cache before the filter lands would serve
+> a cached answer produced under a different filter.
+>
+> Plan 12 now precedes plan 08 and plan 14's chunker integration, because
+> plan 14 §6.1 reuses plan 12's `StructuralBlock` parser and
+> `split_markdown_table()` rather than adding a second Markdown parser.
 
 For detailed review scope, see [plan 01](./plans/01-whole-project-review-plan.md).
 For multi-turn chat implementation details, see
@@ -102,6 +120,11 @@ For the golden corpus and automated regression gate, see
 [plan 11](./plans/11-golden-corpus-and-ci-regression-plan.md).
 For structure-aware splitting, see
 [plan 12](./plans/12-structure-aware-chunker-plan.md).
+For the Markdown extraction buffer, the profiling agent, and the retrieval
+audit, see [plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md).
+For source eligibility filtering, the upstream quality gate, and contextual
+summaries, see
+[plan 15](./plans/15-metadata-contextual-quality-gate-plan.md).
 For backup, diagnostics, and compaction, see
 [plan 13](./plans/13-backup-doctor-compaction-plan.md).
 
@@ -173,6 +196,9 @@ baseline exists for the fixed corpus.
 - Detect file changes that occur during extraction or replacement.
 - Follow [plan 05](./plans/05-incremental-sha256-ingestion-plan.md), keeping
   chunk and source replacement atomic.
+- Follow [plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md) for the
+  reviewable Markdown extraction buffer, the per-document chunk geometry, and
+  the read-only retrieval audit.
 - Measure the re-ingest path against the Phase 1 baseline and confirm the
   unchanged-file latency and footprint budget.
 
@@ -204,6 +230,12 @@ behavior is covered with offline fakes.
 - Preserve page/section metadata only when extraction provides reliable values.
 - Complete the RRF and prompt-budget prerequisites in the
   [efficiency plan](./plans/04-efficiency-plan.md) before adding ranking stages.
+- Follow [plan 15](./plans/15-metadata-contextual-quality-gate-plan.md) for
+  source eligibility filtering and the upstream quality gate, keeping the
+  filter behind the Phase 1 baseline until it is measured.
+- Confirm that a filtered query still returns `top_k` results: DuckDB's HNSW
+  applies the filter after the index scan, so a filtered search can return
+  fewer rows than the limit.
 
 **Exit:** retrieval changes improve or preserve answer grounding and source
 relevance; added complexity has measured value.
@@ -252,6 +284,12 @@ measured latency and resource budget.
 - Apply the structure-aware splitting rules in
   [plan 12](./plans/12-structure-aware-chunker-plan.md) when selecting
   structural boundaries.
+- Supply the per-document chunk geometry from
+  [plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md), keeping the
+  heuristic profiling mode deterministic.
+- Add the optional local contextual summaries from
+  [plan 15](./plans/15-metadata-contextual-quality-gate-plan.md), measured
+  with `benchmark-diff` and off by default.
 - Confirm the database-size and query-embedding budgets, and keep the flat
   strategy when the parent-child strategy does not improve the corpus.
 
@@ -279,6 +317,9 @@ single-hop conversation flow does not regress groundedness or overflow context.
 - Follow [plan 13](./plans/13-backup-doctor-compaction-plan.md) for the
   `doctor` command and the surrounding backup, restore, and compaction
   operations.
+- Follow [plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md) for the
+  read-only audit view of extraction, profiling, and retrieval decisions,
+  sharing one read-only database entry point with `doctor`.
 
 **Exit:** streaming is observable and testable, and operators can diagnose
 index and Ollama state without modifying the database.

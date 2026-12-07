@@ -46,6 +46,10 @@ Expose five focused, read/write tools backed by the existing pipeline:
 1. **`search_knowledge_base(query: str, top_k: int = 6, source_filter: str | None = None)`**
    * Runs your hybrid HNSW + BM25 (+ optional reranker/graph) pipeline and returns structured JSON passages with `chunk_id`, `source_path`, `score`, and `text`.
    * Note: `page_number` and `section_title` are **not** currently available. The `chunks` table stores only `id`, `source`, `content`, and `embedding`, and `ChunkSearchResult` exposes only `chunk_id`, `source`, `content`, and `score`. Adding page or section metadata requires a schema change (see plan 08) before these tools can return it.
+   * [Plan 15](./15-metadata-contextual-quality-gate-plan.md) adds a metadata
+     filter to the retrieval call. When it lands, this tool must accept the
+     same `RetrievalFilter` so an agent can restrict its search to eligible
+     documents. The filter is optional and defaults to no filter.
 2. **`ask_knowledge_base(question: str, top_k: int = 6)`**
    * Executes full RAG synthesis via Ollama and returns the grounded answer alongside structured citations.
 3. **`list_documents()`**
@@ -119,6 +123,15 @@ Add a compact `"Knowledge Base Status"` card in the Streamlit sidebar displaying
 > The sidebar already shows document and passage counts via `_read_stats()`,
 > which calls `ChunkStore.stats()`. The pipeline toggles for `Reranker` and
 > `Knowledge Graph` depend on settings that do not exist yet (plans 07 and 06).
+
+> **Interaction with
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md).** Plan 14 adds an
+> `Audit & Quality` tab whose read-only queries live in
+> `src/duckdb_knowledge_base/audit.py`. The MCP tools in this plan should call
+> those same helpers rather than re-implementing the SQL, and the tab and the
+> MCP server must share one read-only database entry point, because
+> `ChunkStore.__init__` creates tables and indexes and so cannot serve a
+> read-only check.
 
 ---
 

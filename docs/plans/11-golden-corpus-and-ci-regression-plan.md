@@ -69,6 +69,22 @@ In CI runners without GPUs, running `qwen2.5:3b` across 25 multi-hop queries can
    * **Mean Reciprocal Rank (MRR):** Rank position of the first matching expected source.
    * **Retrieval Latency (`p50`, `p95`):** Milliseconds spent in DuckDB HNSW + BM25 + optional reranker/graph traversal.
 
+> **Deterministic profiling.** If
+> [plan 14](./14-markdown-buffer-profiler-audit-plan.md) is in place, the CI
+> workflow must pin `RAG_AGENT_MODE=heuristic`. Its `llm` mode calls
+> `OLLAMA_CHAT_MODEL` per document, which is neither available nor
+> reproducible in CI, so the golden baseline would drift. The agent mode must
+> also be recorded in the evaluation report's configuration snapshot.
+>
+> **Deterministic quality gate.** If
+> [plan 15](./15-metadata-contextual-quality-gate-plan.md) is in place, its
+> quality gate is pure text analysis with no model call, so it is
+> deterministic in CI and needs no special handling. Its *contextual summary*
+> stage does call the model, so the CI workflow must pin
+> `RAG_CONTEXTUAL_RETRIEVAL=off`. The golden baseline must be recorded with the
+> same filter settings that the gate run uses, because a filtered run is not
+> comparable to an unfiltered one.
+
 ---
 
 ## 5. Automated Regression Thresholds (`tests/test_regression_gate.py`)

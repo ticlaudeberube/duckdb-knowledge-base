@@ -113,6 +113,54 @@ disabled.
 disabled. Both use the same DuckDB index and report summary metrics, latency
 deltas, and per-case answers and retrieval diagnostics.
 
+### Extraction backends and Markdown buffers
+
+The application supports two PDF extraction backends, and they do not produce
+the same text:
+
+| Backend | Platform | Output |
+| --- | --- | --- |
+| Docling | Docker / Linux | Clean Markdown with real headings, pipe tables, and code fences |
+| PyMuPDF + Apple Vision OCR | Direct macOS | Page-delimited text; the only headings are the synthetic `## Page N` markers |
+
+The `extract` command writes a reviewable Markdown buffer for every document.
+Each backend keeps its own buffer directory, because the same source file
+produces different text under each:
+
+```bash
+uv run duckdb-knowledge-base extract
+```
+
+```text
+Backend: PyMuPDF + Apple Vision OCR (Darwin)
+Buffer: data/markdown/pymupdf
+Extracted: 2 | Skipped: 14 | Failed: 0
+```
+
+```text
+data/markdown/
+├── docling/     # written by the Docling backend
+└── pymupdf/     # written by the PyMuPDF backend
+```
+
+`RAG_EXTRACT_BACKEND=auto` prefers Docling when it is importable and falls
+back to PyMuPDF otherwise. Setting `RAG_EXTRACT_BACKEND=docling` explicitly
+fails at startup when Docling is unavailable rather than silently writing a
+differently shaped buffer under the same name.
+
+An unchanged source is skipped: its recorded modification time still matches,
+so the extractor is never called for it. Deleting a source removes its buffer
+file and its bookkeeping row.
+
+Set `RAG_MARKDOWN_BUFFER_ENABLED=true` to index from the buffer instead of
+re-extracting. The buffer is then the unit a human can open in an editor,
+correct, and re-index; a manual edit is picked up by the next `ingest`. Chain
+both stages with:
+
+```bash
+uv run duckdb-knowledge-base ingest --full
+```
+
 ### Profiling and A/B benchmarking
 
 Both evaluation commands emit stage-level telemetry: per-stage latencies
@@ -172,6 +220,12 @@ sufficient RAM. The default is `4GB`.
 | `RAG_CHUNK_SIZE` | `1000` | Characters per text chunk |
 | `RAG_CHUNK_OVERLAP` | `150` | Characters overlapping adjacent chunks |
 | `RAG_EMBEDDING_BATCH_SIZE` | `64` | Ollama document embedding batch size |
+| `RAG_MARKDOWN_DIR` | `data/markdown` | Root directory for the reviewable Markdown extraction buffers |
+| `RAG_EXTRACT_BACKEND` | `auto` | Extraction backend: `auto`, `docling`, or `pymupdf` |
+| `RAG_MARKDOWN_BUFFER_ENABLED` | `false` | Index from the Markdown buffer instead of re-extracting |
+| `RAG_AGENT_MODE` | `heuristic` | Per-document profiling: `heuristic` or `llm` |
+| `RAG_QUALITY_GATE_ENABLED` | `false` | Quarantine documents that fail the upstream quality gate |
+| `RAG_QUALITY_GATE_MIN_SCORE` | `0.75` | Minimum quality score for a document to be indexed |
 | `RAG_RETRIEVAL_CANDIDATE_MULTIPLIER` | `4` | Candidate pool multiplier for hybrid retrieval |
 | `RAG_PROMPT_MIN_CHARS` | `512` | Minimum prompt context character budget |
 | `RAG_PROMPT_CHARS_PER_TOKEN` | `4` | Approximate prompt character budget per token |

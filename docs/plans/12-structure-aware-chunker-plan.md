@@ -25,6 +25,32 @@ fixed overlap and no notion of document structure.
 4. **Semantic Paragraph Boundaries:** Split prose on a blank line, then on a single
    newline, then on sentence boundaries before falling back to character splits.
 
+> **Correction applied after implementation.** Rule 1's heading tracker must
+> **not** treat the synthetic `## Page N` marker as a heading. The PDF
+> backends emit one per page, so the 315-page DuckDB book has 316 markdown
+> headings of which **315 are page markers** and exactly one is a real heading.
+> Counting them makes every chunk's section context read `Page 42`, which is
+> meaningless and dominates the contextual header.
+>
+> Rule 3's table detection must **require a valid separator row**. The
+> PyMuPDF backend splits a rendered table row into one column per line:
+>
+> ```text
+> '┌─────────────────┬───────────────────────────────┐'
+> '│Country'
+> '| Region'
+> '| Population │'
+> '│---'
+> '| ---'
+> ```
+>
+> Those runs contain `|` but no separator row, so they are mangled column
+> fragments, not tables. A pipe block only counts as a table when it has a
+> header row followed by a separator row. Measured across the corpus, four of
+> four sampled documents have **no** valid Markdown table under the PyMuPDF
+> backend, so this plan's table splitting has no input there; it is meaningful
+> for the Docling backend's output.
+
 ---
 
 ## 3. Configuration Additions (`.env.example`)
@@ -102,6 +128,16 @@ storage change.
 > **Note:** The `chunks` table has no `documents` table and no `doc_id`
 > column. Do not introduce one for this plan. Chunk provenance is carried by the
 > `source` column.
+>
+> **Interaction with [plan 14](./14-markdown-buffer-profiler-audit-plan.md).**
+> Plan 14 supplies per-document chunk geometry from its profiling agent. Its
+> `TABLE_CENTRIC` profile uses a `parent_size` of `2500`, which exceeds this
+> plan's `RAG_CHUNK_MAX_HARD_SIZE` default of `2000`. The reconciliation: an
+> atomic table or code block that exceeds the hard ceiling stays atomic and
+> the parent holding it may exceed `parent_size` up to that ceiling, rather
+> than being split mid-table. Plan 14 reuses this plan's `StructuralBlock`
+> parser and `split_markdown_table()` instead of adding a second Markdown
+> parser.
 
 ---
 

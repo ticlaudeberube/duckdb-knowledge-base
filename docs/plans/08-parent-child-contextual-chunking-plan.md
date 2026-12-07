@@ -25,8 +25,7 @@ repository).
 -- 1. Parent Chunks (LLM Context Units - ~1,500 chars)
 CREATE TABLE IF NOT EXISTS parent_chunks (
     parent_id VARCHAR PRIMARY KEY,
-    doc_id VARCHAR NOT NULL,
-    source_path VARCHAR NOT NULL,
+    source VARCHAR NOT NULL,
     section_title VARCHAR,
     page_number INTEGER,
     parent_index INTEGER NOT NULL,
@@ -37,7 +36,6 @@ CREATE TABLE IF NOT EXISTS parent_chunks (
 CREATE TABLE IF NOT EXISTS child_chunks (
     child_id VARCHAR PRIMARY KEY,
     parent_id VARCHAR NOT NULL REFERENCES parent_chunks(parent_id),
-    doc_id VARCHAR NOT NULL,
     child_index INTEGER NOT NULL,
     contextual_text VARCHAR NOT NULL, -- Includes "Doc: ... | Section: ..." prefix
     embedding FLOAT[768] NOT NULL
@@ -49,13 +47,22 @@ ON child_chunks USING HNSW (embedding) WITH (metric = 'cosine');
 *(Rebuild DuckDB FTS index over `child_chunks(child_id, contextual_text)`.)*
 
 > **Schema note:** the existing `chunks` table uses `source` (the absolute
-> resolved path) as its stable key, not `doc_id`/`source_path`. Keep the
-> parent/child tables consistent with that convention, or add an explicit
-> `doc_id` mapping table. Do not silently introduce a third identifier scheme.
+> resolved path) as its stable key, not `doc_id`/`source_path`. The SQL above
+> follows that convention, as the original note in this section already
+> required: the parent table carries `source`, and the child table inherits
+> provenance through `parent_id` rather than repeating it. Do not silently
+> introduce a second identifier scheme.
 >
 > `embedding FLOAT[768]` must match `EMBEDDING_DIMENSIONS`. The current
 > `ChunkStore` takes the dimension as a constructor argument and validates it
 > against `rag_metadata`, so the parent/child tables need the same treatment.
+>
+> [Plan 14](./14-markdown-buffer-profiler-audit-plan.md) supplies the
+> per-document geometry for this schema and adds no columns to it.
+> [Plan 15](./15-metadata-contextual-quality-gate-plan.md) adds governance
+> columns to `parent_chunks` afterwards (`doc_type`, `quality_score`,
+> `is_active`, and the contextual-summary cache); those are additive
+> `ALTER TABLE` statements and do not change this plan's storage design.
 
 ---
 
@@ -78,6 +85,12 @@ def format_contextual_child(filename: str, section: str | None, child_text: str)
         header += f" | Section: {section}"
     return f"{header}\n{child_text}"
 ```
+
+> **Optional context summary.** [Plan 15](./15-metadata-contextual-quality-gate-plan.md)
+> extends this function with a fourth, optional `context_summary` parameter
+> that defaults to `None` and prepends a one-sentence local summary. The
+> parameter is optional precisely so this plan's call sites and tests keep
+> working unchanged.
 
 Embed the contextual text with `nomic-embed-text`. Do not hand-build the task
 prefix: reuse `format_embedding_input(text, model, "document")` from
@@ -122,5 +135,16 @@ Because changing chunking strategy alters schema and embeddings, trigger your ex
 
 ## 6. Verification Milestones
 1. **Milestone 1:** Implement `HierarchicalChunker` with heading detection and contextual header formatting.
-2. **Milestone 2:** Add `parent_chunks` and `child_chunks` tables + parent deduplication in `retriever.py`.
+2. **Milestone 2:** Add `parent_chunks` and `child_chunks` tables + parent deduplication in `store.py` (there is no `retriever.py` module; hybrid retrieval is `ChunkStore.search_with_ids()`).
 3. **Milestone 3:** Compare `flat` vs `parent_child` retrieval recall using `evaluate-multi-hop`.
+
+> **Geometry source.** The sizes in §5 are the defaults for an unprofiled
+> document. [Plan 14](./14-markdown-buffer-profiler-audit-plan.md) may override
+> them per document from its profiling agent; its `HIERARCHICAL` profile
+> reproduces the values in §5 exactly, so an unprofiled document and a
+> `HIERARCHICAL` document chunk identically.
+>
+> **Strategy default.** `RAG_CHUNKING_STRATEGY` stays `flat` until this plan's
+> milestone 3 is measured against the Phase 1 baseline with `benchmark-diff`.
+> The parent/child topology is a storage change and requires the offline
+> rebuild described in §5.
