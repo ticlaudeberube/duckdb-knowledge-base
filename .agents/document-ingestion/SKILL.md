@@ -25,10 +25,12 @@ Follow these rules whenever modifying file parsing, OCR backends, supported form
   when an explicitly requested backend is unavailable. `resolve_backend_leniently()`
   downgrades, and is used only on read paths.
 - **Fallback Is Per-Document**: `RoutedDocumentExtractor` prefers Docling when it
-  is importable and falls back to the native path on a per-file basis, so one bad
-  document does not switch the backend for the whole corpus. PyMuPDF4LLM is tried
-  first for PDFs within the native path, falling back to raw PyMuPDF text +
-  Vision OCR if it fails.
+  is importable and falls back to the native PyMuPDF4LLM path on a per-file
+  basis, so one bad document does not switch the backend for the whole corpus.
+  **PyMuPDF4LLM is required for PDFs**: `pymupdf4llm.to_markdown()` is the only
+  path used for PDF extraction. If it is unavailable or fails on a file, the
+  extraction raises an error rather than falling back to raw PyMuPDF text
+  (which produces no Markdown headings). Images still use Apple Vision OCR.
 - **Optional Import Isolation**: Guard macOS-only imports (`ocrmac`) and
   Linux/Docker-only imports (`docling`) behind platform checks or lazy imports so
   `pytest` and CLI startup never crash on missing platform libraries. `pymupdf4llm`

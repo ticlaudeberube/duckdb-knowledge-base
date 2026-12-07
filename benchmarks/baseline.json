@@ -1,14 +1,14 @@
 {
-  "single_recall_at_k": 0.625,
-  "two_hop_recall_at_k": 0.625,
-  "single_mrr": 0.75,
-  "two_hop_mrr": 0.75,
-  "single_answer_term_rate": 0.375,
+  "single_recall_at_k": 0.875,
+  "two_hop_recall_at_k": 0.875,
+  "single_mrr": 0.65625,
+  "two_hop_mrr": 0.65625,
+  "single_answer_term_rate": 0.5625,
   "two_hop_answer_term_rate": 0.3125,
-  "single_average_latency_seconds": 25.537797348198687,
-  "two_hop_average_latency_seconds": 59.23300725789482,
-  "latency_delta_seconds": 33.69520990969613,
-  "latency_change_percent": 131.9425064357511,
+  "single_average_latency_seconds": 53.29448282419859,
+  "two_hop_average_latency_seconds": 71.8291483003284,
+  "latency_delta_seconds": 18.53466547612981,
+  "latency_change_percent": 34.77783157643115,
   "duplicate_follow_up_count": 0,
   "context_overflow_count": 0,
   "two_hop_follow_up_count": 0,
@@ -29,7 +29,10 @@
     "feature_flags": {
       "RAG_MULTI_HOP_ENABLED": false,
       "RAG_REWRITE_ENABLED": false,
-      "RAG_MAX_HOPS": 2
+      "RAG_MAX_HOPS": 2,
+      "RAG_MARKDOWN_BUFFER_ENABLED": false,
+      "RAG_EXTRACT_BACKEND": "auto",
+      "RAG_AGENT_MODE": "heuristic"
     },
     "reserved_feature_flags": {
       "RAG_GRAPH_ENABLED": false,
@@ -38,18 +41,18 @@
     }
   },
   "summary": {
-    "p50_total_ms": 24293.58,
-    "p95_total_ms": 29175.66,
-    "mean_total_ms": 25537.69,
-    "p50_retrieval_ms": 82.87,
-    "p95_retrieval_ms": 571.79,
-    "peak_duckdb_mb": 8.0,
-    "db_file_mb": 8.26,
-    "llm_generate_ms_mean": 25363.88,
-    "query_embed_ms_mean": 117.92,
-    "vector_fts_ms_mean": 55.89,
-    "single_p50_total_ms": 24293.58,
-    "two_hop_p50_total_ms": 58638.6
+    "p50_total_ms": 55279.53,
+    "p95_total_ms": 75063.16,
+    "mean_total_ms": 53294.25,
+    "p50_retrieval_ms": 145.05,
+    "p95_retrieval_ms": 272.07,
+    "peak_duckdb_mb": 18.25,
+    "db_file_mb": 27.01,
+    "llm_generate_ms_mean": 53117.69,
+    "query_embed_ms_mean": 78.07,
+    "vector_fts_ms_mean": 98.48,
+    "single_p50_total_ms": 55279.53,
+    "two_hop_p50_total_ms": 71364.29
   },
   "single_hop_cases": [
     {
@@ -61,7 +64,7 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "installation",
@@ -70,22 +73,22 @@
       "matched_answer_terms": [
         "installation"
       ],
-      "answer": "No, DuckDB does not require a traditional installation to run. The installation is a \"copy to\" installation, meaning no installers or libraries are needed. It can be downloaded and run directly.",
+      "answer": "No, DuckDB does not require a traditional installation to run. The installation is described as a \"copy to\" installation, meaning no installers or libraries are needed. Specifically, on macOS, the recommended method is using Homebrew, and on Linux and Windows, it involves downloading the appropriate binary package and running it. There is no need for a separate server installation, as DuckDB is an embedded database.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 27.97020626498852,
-      "context_chars": 6450,
+      "latency_seconds": 55.279785234015435,
+      "context_chars": 6827,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 825.93,
-          "vector_fts_ms": 61.36,
-          "llm_generate_ms": 27082.79
+          "query_embed_ms": 29.05,
+          "vector_fts_ms": 116.0,
+          "llm_generate_ms": 55134.48
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6450
+          "final_context_chars": 6827
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -111,7 +114,11 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/data-lakehouse-for-dummies-databricks-special-edition.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/From monolith to Lakebase to LTAP_ rethinking the database from storage up _ Databricks Blog.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/databricks-ebook-ai-maturity-model.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [
         "installation",
@@ -120,22 +127,22 @@
       "matched_answer_terms": [
         "executable"
       ],
-      "answer": "No, running DuckDB does not require a traditional setup. It runs as an executable on major operating systems without needing a traditional database setup.",
+      "answer": "The text does not explicitly state whether running DuckDB requires a traditional setup. It primarily describes DuckDB as being executable on major operating systems as an executable, without providing details about traditional setup. Therefore, based on the given context, we cannot determine if DuckDB needs a traditional setup.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 23.87875970697496,
-      "context_chars": 6455,
+      "latency_seconds": 54.763734982931055,
+      "context_chars": 6907,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 29.05,
-          "vector_fts_ms": 51.48,
-          "llm_generate_ms": 23798.12
+          "query_embed_ms": 46.62,
+          "vector_fts_ms": 94.14,
+          "llm_generate_ms": 54622.75
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6907
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -161,29 +168,33 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "expected_answer_terms": [
         "ticket",
         "BI team"
       ],
-      "matched_answer_terms": [],
-      "answer": "Users still needed to ask questions to get answers. Early interactive BI dashboards allowed filtering results and drilling into basic details but did not include the ability to ask or post questions directly.",
+      "matched_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "answer": "Users still needed to submit a ticket to the BI team and wait days or weeks for new reports to get answers, despite having interactive dashboards that could filter data and drill into basic details.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 27.16067483695224,
-      "context_chars": 6455,
+      "latency_seconds": 56.20948540593963,
+      "context_chars": 6890,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 28.76,
-          "vector_fts_ms": 67.6,
-          "llm_generate_ms": 27064.21
+          "query_embed_ms": 110.48,
+          "vector_fts_ms": 67.43,
+          "llm_generate_ms": 56031.42
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6890
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -210,29 +221,32 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "ticket"
       ],
-      "matched_answer_terms": [],
-      "answer": "DuckDB was started with a focus on innovation and ease of use, aiming to create a new kind of data management system. Early BI dashboards, on the other hand, offered features like filtering and drill-down without necessarily prioritizing user-friendliness or innovation. DuckDB's early focus on making data accessible and accessible, even for users with limited database expertise, contrasts with how early BI systems may have been more focused on aggregating data from various sources for a holistic view, often without the need for raw data queries.",
+      "matched_answer_terms": [
+        "ticket"
+      ],
+      "answer": "DuckDB was started with a bold and unconventional approach, aiming to create a new kind of data management system that didn't follow traditional rules. This was based on observations of practitioners having difficulty with existing data systems due to their complexity and lack of ease of use. DuckDB's design goal was to make data systems easier to use and to address practitioners' biggest gripes.\n\nIn contrast, early BI users had to navigate through complex data architectures and often needed to submit tickets to a BI team for custom report generation. This process was time-consuming and required expert knowledge, often involving complex mappings from the underlying data architecture to a semantic layer. Users could only filter data and drill into basic details through static dashboards, which were interactive but limited in their capabilities compared to modern tools like Qlik and Tableau.\n\nThus, DuckDB aimed to make data analysis simpler and more accessible, while early BI systems relied on manual processes and interaction with BI teams.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 29.936713752918877,
-      "context_chars": 6452,
+      "latency_seconds": 80.70629975304473,
+      "context_chars": 6848,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 29.72,
-          "vector_fts_ms": 50.39,
-          "llm_generate_ms": 29856.5
+          "query_embed_ms": 120.11,
+          "vector_fts_ms": 92.45,
+          "llm_generate_ms": 80493.06
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6452
+          "final_context_chars": 6848
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -249,32 +263,31 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "installation"
       ],
       "matched_answer_terms": [
-        "executable",
-        "installation"
+        "executable"
       ],
-      "answer": "DuckDB's executable behavior involves being an embedded database that is not accessed over a network. It runs within another process, such as an application or notebook, and does not require a separate server installation. This embedded nature is maintained through tools like the command line interface (CLI) and various programming language interfaces (APIs).",
+      "answer": "DuckDB's executable behavior is centered around processing queries through a pipeline that includes an SQL parser, a query execution planner, and a query runtime. It is vectorized, meaning it processes chunks of data in parallel and benefits from modern multicore architectures. This behavior allows for efficient and memory-managed processing, making it suitable for handling large volumes of data quickly. Additionally, DuckDB can be embedded into applications and accessed through various languages including Python, R, Java, JavaScript, C/C++, and others.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 24.29369628301356,
-      "context_chars": 6452,
+      "latency_seconds": 66.5997486669803,
+      "context_chars": 6827,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 28.13,
-          "vector_fts_ms": 57.89,
-          "llm_generate_ms": 24207.56
+          "query_embed_ms": 124.93,
+          "vector_fts_ms": 158.55,
+          "llm_generate_ms": 66315.99
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6452
+          "final_context_chars": 6827
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -291,29 +304,31 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/hands-on-guide-apps-databricks.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/From monolith to Lakebase to LTAP_ rethinking the database from storage up _ Databricks Blog.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "operating systems"
       ],
       "matched_answer_terms": [],
-      "answer": "MotherDuck enables hybrid query execution using a remotely hosted DuckDB, which means it doesn't require spinning up servers or configuring database instances. As a user, you just need to create a database, and the service takes care of the rest. This indicates that the database can run without platform-specific setup steps.",
+      "answer": "No, the database cannot run without platform-specific setup steps. For Databricks, it mentions that Databricks simplifies the setup by consolidating everything on a single platform, requiring separate tools for hosting the app, managing the database, and moving data between systems. For MotherDuck, it states that serverless means users won't have to deal with spinning up servers, clusters, or configuring database instances, but rather the service takes care of the rest for you.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 23.197148943901993,
-      "context_chars": 6454,
+      "latency_seconds": 59.531980319996364,
+      "context_chars": 6877,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 34.57,
-          "vector_fts_ms": 63.96,
-          "llm_generate_ms": 23098.52
+          "query_embed_ms": 113.85,
+          "vector_fts_ms": 141.11,
+          "llm_generate_ms": 59276.85
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6454
+          "final_context_chars": 6877
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -330,31 +345,33 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2026-01-eb-compact-guide-to-data-analytics-ss-200175.pdf"
       ],
       "expected_answer_terms": [
         "ticket",
         "BI team"
       ],
       "matched_answer_terms": [
-        "ticket"
+        "ticket",
+        "BI team"
       ],
-      "answer": "There is no information provided in the given context about self-service dashboards requiring a ticket for BI answers. The context discusses Apache Superset as a tool for creating BI dashboards, but does not mention self-service dashboards or submitting tickets for BI answers.",
+      "answer": "Self-service dashboards still required submitting a ticket for BI answers because the underlying data architecture often needed to be mapped to the semantic layer in the BI system before any work could begin on reports. This process was complex and time-consuming, requiring expertise. Therefore, users had to submit a ticket to the BI team, who would then perform the necessary mapping and processing before generating the reports. This made the process time-consuming and onerous.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 22.617929570027627,
-      "context_chars": 6455,
+      "latency_seconds": 33.36843360692728,
+      "context_chars": 6949,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 31.58,
-          "vector_fts_ms": 48.96,
-          "llm_generate_ms": 22537.29
+          "query_embed_ms": 57.01,
+          "vector_fts_ms": 86.74,
+          "llm_generate_ms": 33224.55
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6949
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -381,7 +398,9 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/databricks-ebook-dasf-2.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/eb-big-book-of-ai-governance.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [
         "executable",
@@ -390,22 +409,22 @@
       "matched_answer_terms": [
         "executable"
       ],
-      "answer": "In both DuckDB and traditional BI (Business Intelligence) workflows, there are limitations related to execution and answer-request capabilities. For DuckDB, the key limitation described is that it runs as an executable, which implies it may not rely on a central BI team for requests, potentially offering more direct and instantaneous access to data. In contrast, traditional BI workflows often require a request to the BI team, indicating a more controlled and potentially slower data retrieval process.",
+      "answer": "Both sources discuss execution and answer-request limitations, particularly in the context of data and AI model governance and protection. \n\nIn the context of DuckDB, it mentions that it runs as an executable, suggesting some limitations on its execution environment or permissions. \n\nIn the context of AI model governance, the sources emphasize several limitations and controls:\n\n1. **Input validation:** Implement gates between users/callers and the actual model to perform input validation on all proposed queries, rejecting anything not meeting the model's definition of input correctness.\n2. **Rate limiting:** Controls the usage and management of models to prevent any single user or application from consuming disproportionate resources. This includes rate limits on queries per minute and tokens per minute, along with the provision of visibility into user consumption for self-regulation.\n3. **Access control:** Controls access to data and other objects through permissions models to protect data and sources. This includes restrictions using IP access lists, private links, and controls on the source of inbound requests.\n4. **Model serving endpoints:** Ensures the security and availability of model serving endpoints to control capacity and ensure availability of the model serving.\n\nIn summary, both sources highlight the importance of robust input validation, access controls, and rate limits to manage and protect data and AI model usage.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 28.034355251002125,
-      "context_chars": 6455,
+      "latency_seconds": 46.0142833358841,
+      "context_chars": 6782,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 28.66,
-          "vector_fts_ms": 54.21,
-          "llm_generate_ms": 27951.37
+          "query_embed_ms": 58.66,
+          "vector_fts_ms": 70.16,
+          "llm_generate_ms": 45885.32
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6782
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -429,26 +448,29 @@
       ],
       "expected_sources": [],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Databricks-Big-Book-Of-GenAI-FINAL.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/the-data-intelligence-platform-for-dummies-databricks-special-edition.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [],
       "matched_answer_terms": [],
-      "answer": "There is no information provided about their favorite pasta recipe. The context provided does not contain any details regarding a person's favorite pasta recipe.",
+      "answer": "There is no information provided about their favorite pasta recipe in the given context. The context appears to be related to various topics such as software optimization, data management, and AI platforms, but does not contain details about personal culinary preferences.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 22.75069152400829,
-      "context_chars": 6453,
+      "latency_seconds": 27.176594112068415,
+      "context_chars": 6866,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 24.86,
-          "vector_fts_ms": 47.19,
-          "llm_generate_ms": 22678.54
+          "query_embed_ms": 41.96,
+          "vector_fts_ms": 59.76,
+          "llm_generate_ms": 27074.78
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6453
+          "final_context_chars": 6866
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -467,7 +489,7 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "installation",
@@ -476,23 +498,23 @@
       "matched_answer_terms": [
         "installation"
       ],
-      "answer": "No, DuckDB does not require a traditional installation to run. It is described as a \"copy to\" installation, meaning no installers or libraries are needed. The CLI consists of a single binary named duckdb, and you can simply copy the binary to your desired location and run it to start using DuckDB.",
+      "answer": "No, DuckDB does not require a traditional installation to run. The installation is a \"copy to\" installation, meaning no installers or libraries are needed. Users simply need to copy the DuckDB binary to their system and run it.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 56.67150882107671,
-      "context_chars": 6450,
+      "latency_seconds": 66.97236837807577,
+      "context_chars": 6827,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 25.45,
-          "vector_fts_ms": 51.01,
-          "evidence_gap_ms": 28744.41,
-          "llm_generate_ms": 27850.5
+          "query_embed_ms": 24.53,
+          "vector_fts_ms": 54.68,
+          "evidence_gap_ms": 36699.8,
+          "llm_generate_ms": 30193.17
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6450
+          "final_context_chars": 6827
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -518,7 +540,11 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/data-lakehouse-for-dummies-databricks-special-edition.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/From monolith to Lakebase to LTAP_ rethinking the database from storage up _ Databricks Blog.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/databricks-ebook-ai-maturity-model.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [
         "installation",
@@ -527,23 +553,23 @@
       "matched_answer_terms": [
         "executable"
       ],
-      "answer": "No, running DuckDB does not require a traditional setup as it runs as an executable on major operating systems.",
+      "answer": "The context provided does not contain specific details about how DuckDB is described as needing a traditional setup. It discusses how DuckDB can be run as an executable on major operating systems, which does not necessarily indicate a traditional setup. For a definitive answer, more specific information about DuckDB's setup would be needed.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 56.21689033496659,
-      "context_chars": 6455,
+      "latency_seconds": 62.47424324601889,
+      "context_chars": 6907,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 56.14,
-          "vector_fts_ms": 66.03,
-          "evidence_gap_ms": 29632.5,
-          "llm_generate_ms": 26462.1
+          "query_embed_ms": 28.81,
+          "vector_fts_ms": 56.13,
+          "evidence_gap_ms": 31438.55,
+          "llm_generate_ms": 30950.56
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6907
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -569,30 +595,34 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "expected_answer_terms": [
         "ticket",
         "BI team"
       ],
-      "matched_answer_terms": [],
-      "answer": "Early interactive BI dashboards did not provide a direct answer to the question of what users still needed to do to get answers. The context provided does not include information about what users needed to do to get answers from the dashboards. The context mainly discusses the features of early BI dashboards, such as the ability to filter results and drill into basic details. It does not mention any actions users needed to take to get answers.",
+      "matched_answer_terms": [
+        "ticket",
+        "BI team"
+      ],
+      "answer": "Users still needed to submit a ticket to the BI team and wait days or weeks for new reports.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 58.91793934907764,
-      "context_chars": 6455,
+      "latency_seconds": 68.74662814103067,
+      "context_chars": 6890,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 26.87,
-          "vector_fts_ms": 55.39,
-          "evidence_gap_ms": 28699.28,
-          "llm_generate_ms": 30136.26
+          "query_embed_ms": 40.61,
+          "vector_fts_ms": 60.88,
+          "evidence_gap_ms": 36979.05,
+          "llm_generate_ms": 31665.94
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6890
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -619,30 +649,31 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "ticket"
       ],
       "matched_answer_terms": [],
-      "answer": "DuckDB was started by a small team who took a \"daft plan\" to create a new kind of data management system, starting with a new architecture and quickly moving into development. Early BI dashboards, on the other hand, offered pre-made, ready-to-use answers to users' data queries, providing a ready-to-implement solution for aggregating and displaying data. Early BI users could filter and drill down into reports for more detailed insights without needing to create their own reports. In contrast, early BI dashboards likely served users who had more immediate needs or were perhaps more comfortable working with pre-built, integrated solutions rather than the manual database querying and setup required by DuckDB.",
+      "answer": "DuckDB was developed as a novel, in-process analytical system, starting with founders drinking beers and sketching out its architecture. This initial phase was unconventional and experimental, reflecting a desire to create a system that was easier to use. In contrast, early BI dashboards, such as those from Cognos and BusinessObjects, were more complex and required extensive setup and integration with the underlying data architecture. Users had to request reports from the BI team and often waited for days or weeks for the reports to be generated. Early BI systems also involved complex mappings between the data architecture and the semantic layer, which added time and complexity to the process. Early BI solutions did not offer interactive capabilities like filtering and drill-down, which are now common features in modern BI tools like Qlik and Tableau.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 66.62201312300749,
-      "context_chars": 6452,
+      "latency_seconds": 74.45133006107062,
+      "context_chars": 6848,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 33.34,
-          "vector_fts_ms": 73.16,
-          "evidence_gap_ms": 31634.31,
-          "llm_generate_ms": 34881.06
+          "query_embed_ms": 52.41,
+          "vector_fts_ms": 69.87,
+          "evidence_gap_ms": 33445.08,
+          "llm_generate_ms": 40883.82
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6452
+          "final_context_chars": 6848
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -659,32 +690,30 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "installation"
       ],
-      "matched_answer_terms": [
-        "executable"
-      ],
-      "answer": "DuckDB's executable behavior as an embedded database means it runs within another process, like an application or notebook, and is not accessed over a network. It supports various programming languages and operating systems, including Linux, Windows, and macOS, both for Intel/AMD and ARM architectures.",
+      "matched_answer_terms": [],
+      "answer": "DuckDB is a database that can be executed as a library for multiple languages including Python, R, Java, JavaScript, Julia, C/C++, ODBC, WASM, and Swift. It supports both in-memory processing and can handle native data formats from local and remote sources. DuckDB is designed to be efficient and integrates smoothly with existing data processing pipelines by querying external datasets and writing results to standard out or other files. It uses a vectorized execution model that processes data in parallel across multiple cores. Additionally, DuckDB can be embedded into applications or dashboards and can be used to run queries locally or in a cloud environment managed by the MotherDuck service.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 56.409380640950985,
-      "context_chars": 6452,
+      "latency_seconds": 71.36443293793127,
+      "context_chars": 6827,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 28.53,
-          "vector_fts_ms": 60.76,
-          "evidence_gap_ms": 29580.68,
-          "llm_generate_ms": 26739.29
+          "query_embed_ms": 47.09,
+          "vector_fts_ms": 66.99,
+          "evidence_gap_ms": 32320.45,
+          "llm_generate_ms": 38929.76
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6452
+          "final_context_chars": 6827
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -701,30 +730,32 @@
         "DuckDB_In_Action_Final_MotherDuck.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/hands-on-guide-apps-databricks.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/From monolith to Lakebase to LTAP_ rethinking the database from storage up _ Databricks Blog.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "operating systems"
       ],
       "matched_answer_terms": [],
-      "answer": "MotherDuck is a serverless analytics platform that allows users to query and analyze data in cloud databases and storage without having to deal with spinning up servers, clusters, or configuring database instances. Serverless, in this context, means that users won't have to manage servers; instead, the service will handle the rest. This implies that the database can run without platform-specific setup steps, as the serverless platform handles the server management for the user.",
+      "answer": "No, the database cannot run without platform-specific setup steps. For example, in the context of Databricks, while Databricks simplifies the deployment of app, database, and data synchronization as one version-controlled unit, it still requires some platform-specific setup like defining the database and creating necessary roles. In the case of MotherDuck, while the platform supports serverless Postgres database, users need to perform actions such as creating databases and granting permissions. Therefore, the database cannot run without some form of platform-specific setup steps.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 58.63872230798006,
-      "context_chars": 6454,
+      "latency_seconds": 77.80165018094704,
+      "context_chars": 6877,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 28.66,
-          "vector_fts_ms": 55.72,
-          "evidence_gap_ms": 29105.48,
-          "llm_generate_ms": 29448.74
+          "query_embed_ms": 47.55,
+          "vector_fts_ms": 66.68,
+          "evidence_gap_ms": 33048.77,
+          "llm_generate_ms": 44638.5
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6454
+          "final_context_chars": 6877
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -741,7 +772,8 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/2026-01-eb-compact-guide-to-data-analytics-ss-200175.pdf"
       ],
       "expected_answer_terms": [
         "ticket",
@@ -750,23 +782,23 @@
       "matched_answer_terms": [
         "ticket"
       ],
-      "answer": "The provided context does not contain information about self-service dashboards requiring tickets for BI answers. The context discusses Apache Superset as a tool for creating and deploying business intelligence (BI) dashboards and mentions that interactive applications focus on ready-made reports with restricted interactivity, while BI dashboards aggregate data for a holistic overview. There is no mention of self-service dashboards or submitting tickets for BI answers.",
+      "answer": "Self-service dashboards did not entirely eliminate the need for submitting a ticket for BI answers. While they allowed for more interactive and exploratory analysis, they still required expert mapping of the underlying data architecture to the semantic layer before any work could begin on reports. This process was time-consuming and onerous, often requiring expertise and could take days or weeks for new reports to be generated. Even with self-service dashboards, there was still a need for these foundational steps to be completed before users could generate their own reports or insights.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 62.85377941792831,
-      "context_chars": 6455,
+      "latency_seconds": 83.15845612192061,
+      "context_chars": 6949,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 32.49,
-          "vector_fts_ms": 67.49,
-          "evidence_gap_ms": 33066.29,
-          "llm_generate_ms": 29687.38
+          "query_embed_ms": 41.84,
+          "vector_fts_ms": 56.65,
+          "evidence_gap_ms": 39564.89,
+          "llm_generate_ms": 43494.93
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6949
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -793,32 +825,32 @@
         "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
       ],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/databricks-ebook-dasf-2.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/eb-big-book-of-ai-governance.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [
         "executable",
         "ticket"
       ],
-      "matched_answer_terms": [
-        "executable"
-      ],
-      "answer": "DuckDB's execution is described as not requiring any request to a BI team, as it runs as an executable. In contrast, traditional BI workflows are mentioned to require a request to the BI team for each query execution, highlighting a difference in execution and answer-request limitations between DuckDB and traditional BI workflows.",
+      "matched_answer_terms": [],
+      "answer": "The sources describe execution and answer-request limitations in the context of data access and model usage management, particularly in the realm of governance and security. In the first source, it mentions restricting access using private links as a strong control to limit the source for inbound requests. In the second source, it outlines several Data Security and Integrity Framework (DASF) controls that include setting up inference tables for monitoring and debugging models, implementing AI guardrails, and rate limiting inference queries to control capacity and ensure availability of the model serving.\n\nBoth sources emphasize the importance of managing data access and ensuring that only necessary information is provided, aligning with the idea of limiting inputs to models to prevent input correctness issues and reduce exposure risks. Thus, the main execution and answer-request limitations described are restrictions on access to data and models, as well as the application of guards and rate limits to ensure responsible usage.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 63.4059922050219,
-      "context_chars": 6455,
+      "latency_seconds": 80.5964491480263,
+      "context_chars": 6782,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 54.62,
-          "vector_fts_ms": 50.83,
-          "evidence_gap_ms": 33783.22,
-          "llm_generate_ms": 29517.19
+          "query_embed_ms": 32.41,
+          "vector_fts_ms": 105.36,
+          "evidence_gap_ms": 40776.57,
+          "llm_generate_ms": 39681.95
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6455
+          "final_context_chars": 6782
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0
@@ -842,27 +874,30 @@
       ],
       "expected_sources": [],
       "retrieved_sources": [
-        "/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf"
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Databricks-Big-Book-Of-GenAI-FINAL.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/DuckDB_In_Action_Final_MotherDuck.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/the-data-intelligence-platform-for-dummies-databricks-special-edition.pdf",
+        "/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/ingestion/Understanding_ETL_Updated-edition.pdf"
       ],
       "expected_answer_terms": [],
       "matched_answer_terms": [],
-      "answer": "There is no information provided about their favorite pasta recipe or any related preferences. The question cannot be answered based on the given context.",
+      "answer": "There is no information provided about their favorite pasta recipe. The question is unrelated to the given context, which discusses topics such as Biamp products, language model fine-tuning, data manipulation in DuckDB, and aspects of Generative AI.",
       "rewritten_query": null,
       "follow_up_query": null,
       "follow_up_executed": false,
-      "latency_seconds": 53.36083912104368,
-      "context_chars": 6453,
+      "latency_seconds": 60.8967764879344,
+      "context_chars": 6866,
       "context_limit_chars": 14336,
       "telemetry": {
         "stage_ms": {
-          "query_embed_ms": 27.0,
-          "vector_fts_ms": 49.41,
-          "evidence_gap_ms": 28141.4,
-          "llm_generate_ms": 25142.87
+          "query_embed_ms": 23.8,
+          "vector_fts_ms": 49.55,
+          "evidence_gap_ms": 31857.14,
+          "llm_generate_ms": 28966.16
         },
         "counters": {
           "candidate_count": 6,
-          "final_context_chars": 6453
+          "final_context_chars": 6866
         },
         "duckdb_memory_mb": {
           "TOTAL_MB": 0

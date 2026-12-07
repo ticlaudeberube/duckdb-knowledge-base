@@ -19,6 +19,7 @@ characters, and common mojibake sequences instead.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 #: The replacement character emitted for an undecodable byte.
@@ -47,6 +48,75 @@ SEVERED_TABLE_PENALTY = 0.25
 
 #: Penalty applied when a document is shorter than :data:`MIN_CONTENT_CHARS`.
 MIN_CONTENT_PENALTY = 0.50
+
+#: Penalty applied when running-header/footer boilerplate exceeds 3% of lines.
+BOILERPLATE_PENALTY = 0.20
+BOILERPLATE_RATIO_THRESHOLD = 0.03
+
+#: Penalty applied when inline HTML debris exceeds 10 tags per 10k chars.
+HTML_PENALTY = 0.15
+HTML_PER_10K_THRESHOLD = 10.0
+
+#: Penalty applied when hyphenation artefacts exceed 5 per 10k chars.
+HYPHENATION_PENALTY = 0.15
+HYPHENATION_PER_10K_THRESHOLD = 5.0
+
+#: Penalty applied when most page markers are identical (page-number bug).
+DUPLICATE_PAGE_PENALTY = 0.20
+DUPLICATE_PAGE_RATIO_THRESHOLD = 0.50
+
+#: Penalty applied when more than 20 lines carry TOC dot-leaders.
+DOT_LEADER_PENALTY = 0.10
+DOT_LEADER_LINE_THRESHOLD = 20
+
+_BOILERPLATE_LINE = re.compile(
+    r"^(These materials are ©|CHAPTER\s+\d+\s+.+\s+\d+$|\d+\s+\*\*The Data Intelligence Platform)",
+    re.IGNORECASE,
+)
+_HTML_TAG = re.compile(r"</?(sup|sub|u|strong|em|b|i|span|a|br)\b", re.IGNORECASE)
+_HYPHENATED = re.compile(r"[a-z]-\s+[a-z]|\S\u00ad\S")
+_DOT_LEADER = re.compile(r"\.{3,}\s*\d+\s*$")
+_PAGE_MARKER = re.compile(r"^#{1,6}\s+Page\s+(\d+)\s*$", re.IGNORECASE)
+
+
+def _per_10k(count: int, total_chars: int) -> float:
+    """Return a count normalized to 10,000 characters."""
+    if total_chars <= 0:
+        return 0.0
+    return count * 10_000 / total_chars
+
+
+def count_boilerplate_lines(text: str) -> int:
+    """Return how many lines look like running headers/footers."""
+    return sum(1 for line in text.splitlines() if _BOILERPLATE_LINE.match(line.strip()))
+
+
+def count_html_tags(text: str) -> int:
+    """Return how many inline HTML debris tags are present."""
+    return len(_HTML_TAG.findall(text))
+
+
+def count_hyphenation_artifacts(text: str) -> int:
+    """Return how many broken words (space/soft hyphenation) are present."""
+    return len(_HYPHENATED.findall(text))
+
+
+def count_dot_leader_lines(text: str) -> int:
+    """Return how many lines end with a TOC dot-leader and page number."""
+    return sum(1 for line in text.splitlines() if _DOT_LEADER.search(line.strip()))
+
+
+def count_duplicate_page_markers(text: str) -> int:
+    """Return how many page markers duplicate the modal page number."""
+    numbers = [
+        int(match.group(1))
+        for line in text.splitlines()
+        if (match := _PAGE_MARKER.match(line.strip()))
+    ]
+    if len(numbers) <= 1:
+        return 0
+    modal = max(set(numbers), key=numbers.count)
+    return sum(1 for number in numbers if number == modal) - 1
 
 
 @dataclass(frozen=True)
@@ -161,6 +231,45 @@ def compute_markdown_quality(md_text: str) -> QualityResult:
     if severed:
         score -= SEVERED_TABLE_PENALTY * severed
         reasons.append(f"{severed} table block(s) are missing a header separator row")
+
+    non_empty_lines = [line for line in md_text.splitlines() if line.strip()]
+    boilerplate = count_boilerplate_lines(md_text)
+    if non_empty_lines and boilerplate / len(non_empty_lines) > BOILERPLATE_RATIO_THRESHOLD:
+        score -= BOILERPLATE_PENALTY
+        reasons.append(
+            f"running-header/footer boilerplate on {boilerplate} line(s) "
+            f"({boilerplate / len(non_empty_lines):.1%} of lines)"
+        )
+
+    html_tags = count_html_tags(md_text)
+    if _per_10k(html_tags, total_chars) > HTML_PER_10K_THRESHOLD:
+        score -= HTML_PENALTY
+        reasons.append(
+            f"inline HTML debris at {_per_10k(html_tags, total_chars):.1f} tags per 10k chars "
+            f"({html_tags} tags)"
+        )
+
+    hyphenation = count_hyphenation_artifacts(md_text)
+    if _per_10k(hyphenation, total_chars) > HYPHENATION_PER_10K_THRESHOLD:
+        score -= HYPHENATION_PENALTY
+        reasons.append(
+            f"hyphenation artefacts at {_per_10k(hyphenation, total_chars):.1f} per 10k chars "
+            f"({hyphenation} broken words)"
+        )
+
+    markers = sum(1 for line in md_text.splitlines() if _PAGE_MARKER.match(line.strip()))
+    duplicates = count_duplicate_page_markers(md_text)
+    if markers > 1 and duplicates / markers > DUPLICATE_PAGE_RATIO_THRESHOLD:
+        score -= DUPLICATE_PAGE_PENALTY
+        reasons.append(
+            f"{duplicates} duplicate page marker(s) of {markers}; "
+            "page numbers are likely collapsed to one page"
+        )
+
+    dot_leaders = count_dot_leader_lines(md_text)
+    if dot_leaders > DOT_LEADER_LINE_THRESHOLD:
+        score -= DOT_LEADER_PENALTY
+        reasons.append(f"{dot_leaders} table-of-contents dot-leader line(s)")
 
     if total_chars < MIN_CONTENT_CHARS:
         score -= MIN_CONTENT_PENALTY

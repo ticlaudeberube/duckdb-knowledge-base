@@ -1,7 +1,7 @@
 # DuckDB Knowledge Base
 
 A local document question-answering app. Docling extracts PDF and image content
-in Docker; direct macOS installs use PyMuPDF and Apple's Vision OCR. Ollama
+in Docker; direct macOS installs use `pymupdf4llm` and Apple's Vision OCR. Ollama
 creates embeddings and answers questions, and DuckDB stores chunks and performs
 hybrid vector/full-text retrieval.
 
@@ -65,11 +65,7 @@ Compose mount; a path passed to `ingest` is resolved inside the container. The
 database and persistent HNSW index are stored in `./data/rag.duckdb`. Supported
 file types are PDF, DOCX, Markdown, plain text, PNG, and JPG.
 
-On macOS, direct `uv` ingestion uses PyMuPDF for PDFs and Apple's built-in Vision
-OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on
-Intel Macs. OCR extracts visible text, not image descriptions. On other platforms,
-use Docker for image and scanned-PDF ingestion. The Docker image includes Docling
-and caches its downloaded models between runs.
+On macOS, direct `uv` ingestion uses `pymupdf4llm` for PDFs (clean Markdown with inferred headings) and Apple's built-in Vision OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on Intel Macs. `pymupdf4llm` must be installed (`uv sync --active`). OCR extracts visible text, not image descriptions. On other platforms, use Docker for image and scanned-PDF ingestion. The Docker image includes Docling and caches its downloaded models between runs.
 
 ```bash
 uv sync
@@ -123,7 +119,28 @@ uv run duckdb-knowledge-base extract
 uv run duckdb-knowledge-base ingest --full
 ```
 
-`extract` writes buffers under `data/markdown/<backend>/` (one per extraction backend). On macOS this uses PyMuPDF + Apple Vision OCR and avoids Docling's heavy dependencies; on Linux/Docker it uses Docling when available. You can open a buffer `.md`, correct it manually, then run `ingest` to pick up the edit (when `RAG_MARKDOWN_BUFFER_ENABLED=true` is set).
+`extract` writes buffers under `data/markdown/<backend>/` (one per extraction backend). On macOS this uses `pymupdf4llm` for PDFs and Apple Vision OCR for images, avoiding Docling's heavy dependencies; on Linux/Docker it uses Docling when available. You can open a buffer `.md`, correct it manually, then run `ingest` to pick up the edit (when `RAG_MARKDOWN_BUFFER_ENABLED=true` is set).
+
+**Per-file extraction** (use `--force` to overwrite an existing buffer):
+
+```bash
+uv run duckdb-knowledge-base extract data/ingestion/my-document.pdf --force
+```
+
+**Choose a backend explicitly:**
+
+```bash
+uv run duckdb-knowledge-base extract --backend pymupdf
+uv run duckdb-knowledge-base extract --backend docling
+```
+
+**Install pymupdf4llm** (required for PDF extraction on direct macOS runs):
+
+```bash
+uv sync --active
+# or
+uv pip install --active 'pymupdf4llm>=0.9.0'
+```
 
 ### 5. Ingest a different folder
 
@@ -193,7 +210,7 @@ the same text:
 | Backend | Platform | Output |
 | --- | --- | --- |
 | Docling | Docker / Linux | Clean Markdown with real headings, pipe tables, and code fences |
-| PyMuPDF + Apple Vision OCR | Direct macOS | Page-delimited text; the only headings are the synthetic `## Page N` markers |
+| PyMuPDF4LLM + Apple Vision OCR | Direct macOS | Clean Markdown with inferred headings, lists, and tables (via `pymupdf4llm.to_markdown()`), page-delimited with `## Page N` markers. Requires `pymupdf4llm` (`uv sync --active`). |
 
 The `extract` command writes a reviewable Markdown buffer for every document.
 Each backend keeps its own buffer directory, because the same source file
@@ -204,7 +221,7 @@ uv run duckdb-knowledge-base extract
 ```
 
 ```text
-Backend: PyMuPDF + Apple Vision OCR (Darwin)
+Backend: PyMuPDF4LLM + Apple Vision OCR (Darwin)
 Buffer: data/markdown/pymupdf
 Extracted: 2 | Skipped: 14 | Failed: 0
 ```

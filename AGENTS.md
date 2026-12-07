@@ -7,6 +7,14 @@ Local RAG app using Python 3.11+ (`uv`), DuckDB (HNSW + FTS/BM25), Ollama (`nomi
 - Lint & Format: `uv run ruff check . && uv run ruff format --check .`
 - Run Web UI: `uv run streamlit run src/duckdb_knowledge_base/app.py`
 
+## Git Workflow & Boundaries
+- **NEVER run `git commit` or `git push`.** Leave all modified files unstaged/uncommitted in the working directory.
+    - **Always end your response with a Commit Message Summary.** Provide a ready-to-copy commit message summarizing what
+    changed and why, formatted as:
+        - Subject line (imperative mood, max 50 characters)
+        - Blank line
+        - Bullet points explaining the key changes and rationale
+
 ## Skills & Conventions
 Skills live in `.agents/<skill-name>/SKILL.md`:
 - `python-standards`: Follow for Python 3.11+ typing, `uv`/`ruff` workflows, platform-guarded imports, and typed config handling.

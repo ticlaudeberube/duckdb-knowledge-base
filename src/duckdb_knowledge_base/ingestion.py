@@ -157,13 +157,23 @@ def _chunk_text(chunk: object) -> str:
 
 
 def _chunk_page(chunk: object) -> int:
-    """Return the zero-based page number from a pymupdf4llm PageChunk."""
+    """Return the zero-based page number from a pymupdf4llm PageChunk.
+
+    PageChunk metadata may be a plain dict (``{"page": 3}``) or an object
+    with a ``page`` attribute depending on the pymupdf4llm version. Only
+    handling the dict form silently collapsed every page to page 1, so both
+    shapes are accepted; unrecognized metadata falls back to 0 and the
+    Markdown cleaner renumbers all-identical markers by occurrence order.
+    """
     if hasattr(chunk, "metadata"):
         metadata = chunk.metadata
     else:
         metadata = chunk["metadata"]  # type: ignore[index]
     if isinstance(metadata, dict):
-        return int(metadata.get("page", 0))
+        return int(metadata.get("page", 0) or 0)
+    page = getattr(metadata, "page", None)
+    if page is not None:
+        return int(page)
     return 0
 
 
@@ -178,31 +188,23 @@ class PyMuPDFDocumentExtractor:
     """
 
     def __init__(self) -> None:
-        self._pymupdf4llm = None
         try:
             self._pymupdf4llm = PyMuPDF4LLMExtractor()
         except Exception as error:  # noqa: BLE001 - import/init may vary
-            LOGGER.warning(
-                "pymupdf4llm is unavailable (%s); falling back to raw PyMuPDF "
-                "text extraction for PDFs.",
-                error,
-            )
+            raise RuntimeError(
+                "pymupdf4llm is unavailable (%s). PDF ingestion now always "
+                "uses pymupdf4llm Markdown output. Install it with `uv sync`."
+            ) from error
 
     def extract(self, filepath: Path) -> str:
         suffix = filepath.suffix.lower()
         if suffix in {".txt", ".md", ".docx"}:
             return NativeDocumentExtractor().extract(filepath)
         if suffix == ".pdf":
-            if self._pymupdf4llm is not None:
-                try:
-                    return self._pymupdf4llm.extract(filepath)
-                except Exception as error:  # noqa: BLE001 - fallback must cover
-                    LOGGER.warning(
-                        "pymupdf4llm failed for %s (%s); using raw PyMuPDF fallback",
-                        filepath,
-                        error,
-                    )
-            return extract_pdf_text(filepath)
+            # PDF ingestion always uses pymupdf4llm Markdown output. There is
+            # no fallback to raw PyMuPDF text, because that path produces no
+            # headings and defeats the purpose of Markdown-based ingestion.
+            return self._pymupdf4llm.extract(filepath)
         return extract_image_text(filepath)
 
 
@@ -219,42 +221,74 @@ class RoutedDocumentExtractor:
         self._native = NativeDocumentExtractor()
         self._preferred = preferred
         self._docling = None
+        self._pymupdf = None
+
         if preferred is not ExtractionBackend.PYMUPDF:
             try:
                 self._docling = DoclingDocumentExtractor()
             except (ImportError, OSError) as error:
                 self._docling = None
                 LOGGER.warning(
-                    "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                    "where available.",
+                    "Docling is unavailable (%s); using PyMuPDF4LLM where available.",
                     error,
                 )
             except Exception as error:  # noqa: BLE001 - third-party initialization varies
                 self._docling = None
                 LOGGER.warning(
-                    "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                    "where available.",
+                    "Docling is unavailable (%s); using PyMuPDF4LLM where available.",
                     error,
                 )
+
+        # PyMuPDF4LLM is now required for PDF ingestion. It must be importable
+        # regardless of whether Docling is available, because the raw PyMuPDF
+        # fallback produces no Markdown headings.
+        try:
+            self._pymupdf = PyMuPDFDocumentExtractor()
+        except Exception as error:  # noqa: BLE001 - import/init may vary
+            self._pymupdf = None
+            if preferred is ExtractionBackend.PYMUPDF:
+                raise RuntimeError(
+                    "pymupdf4llm is unavailable (%s). PDF ingestion now always "
+                    "uses pymupdf4llm Markdown output. Install it with `uv sync`."
+                ) from error
+            LOGGER.warning(
+                "pymupdf4llm is unavailable (%s). PDFs will use Docling if "
+                "available, otherwise extraction will fail.",
+                error,
+            )
 
     @property
     def backend(self) -> ExtractionBackend:
         """Return the backend this router will use for PDF and image files."""
-        return ExtractionBackend.DOCLING if self._docling is not None else ExtractionBackend.PYMUPDF
+        if self._docling is not None:
+            return ExtractionBackend.DOCLING
+        if self._pymupdf is not None:
+            return ExtractionBackend.PYMUPDF
+        raise RuntimeError(
+            "No PDF extraction backend is available. Install Docling or "
+            "pymupdf4llm (`uv sync`)."
+        )
 
     def extract(self, filepath: Path) -> str:
         suffix = filepath.suffix.lower()
         if suffix in {".txt", ".md", ".docx"}:
             return self._native.extract(filepath)
-        if self._docling is not None:
-            try:
-                return self._docling.extract(filepath)
-            except Exception as error:  # noqa: BLE001 - fallback must cover Docling failures
-                LOGGER.warning(
-                    "Docling failed for %s (%s); attempting the native fallback",
-                    filepath,
-                    error,
-                )
+        if suffix == ".pdf":
+            if self._docling is not None:
+                try:
+                    return self._docling.extract(filepath)
+                except Exception as error:  # noqa: BLE001 - fallback must cover Docling failures
+                    LOGGER.warning(
+                        "Docling failed for %s (%s); attempting PyMuPDF4LLM fallback",
+                        filepath,
+                        error,
+                    )
+            if self._pymupdf is not None:
+                return self._pymupdf.extract(filepath)
+            raise RuntimeError(
+                f"No PDF extraction backend available for {filepath}. "
+                "Install Docling or pymupdf4llm (`uv sync`)."
+            )
         return self._native.extract(filepath)
 
 
@@ -308,13 +342,18 @@ def extract_docx_text(filepath: Path) -> str:
 
 
 def iter_documents(folder: Path) -> Iterator[Path]:
-    if not folder.is_dir():
-        raise NotADirectoryError(f"Documents directory does not exist: {folder}")
-    yield from sorted(
-        path
-        for path in folder.rglob("*")
-        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
-    )
+    if folder.is_dir():
+        yield from sorted(
+            path
+            for path in folder.rglob("*")
+            if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+        )
+    elif folder.is_file() and folder.suffix.lower() in SUPPORTED_EXTENSIONS:
+        yield folder
+    else:
+        raise NotADirectoryError(
+            f"Documents path is not a directory or a supported file: {folder}"
+        )
 
 
 @dataclass(frozen=True)
@@ -383,6 +422,10 @@ def extract_documents(
             md_path = Path(str(existing[2]))
             if recorded_mtime == stat.st_mtime_ns and md_path.exists():
                 skipped += 1
+                LOGGER.info(
+                    "Skipped %s (unchanged). Use --force to overwrite.",
+                    filepath,
+                )
                 continue
 
         try:
@@ -416,7 +459,10 @@ def extract_documents(
         )
         extracted += 1
 
-    purge_orphan_buffers(store, backend, seen)
+    # Only purge orphans when processing a directory, not a single file.
+    # Purging on a single-file run would delete every other buffer.
+    if folder.is_dir():
+        purge_orphan_buffers(store, backend, seen)
     return extracted, skipped, failed
 
 

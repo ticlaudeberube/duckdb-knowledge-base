@@ -71,6 +71,59 @@ def test_clean_and_merge_markdown_normalizes_non_breaking_spaces() -> None:
     assert clean_and_merge_markdown("a\xa0b") == "a b"
 
 
+def test_clean_and_merge_markdown_strips_running_footers() -> None:
+    text = (
+        "Body text.\n"
+        "These materials are © 2024 John Wiley & Sons, Inc. "
+        "Any dissemination is strictly prohibited.\n"
+        "CHAPTER 1 Understanding Data Intelligence 3\n"
+        "More body.\n"
+    )
+    cleaned = clean_and_merge_markdown(text)
+    assert "These materials" not in cleaned
+    assert "CHAPTER 1" not in cleaned
+    assert "Body text." in cleaned
+
+
+def test_clean_and_merge_markdown_renumbers_identical_page_markers() -> None:
+    text = "## Page 1\nAlpha.\n## Page 1\nBeta.\n## Page 1\nGamma.\n"
+    cleaned = clean_and_merge_markdown(text)
+    assert "## Page 1" in cleaned
+    assert "## Page 2" in cleaned
+    assert "## Page 3" in cleaned
+
+
+def test_clean_and_merge_markdown_dehyphenates_broken_words() -> None:
+    assert "revolutionizing" in clean_and_merge_markdown("revolu- tionizing")
+    assert "organization" in clean_and_merge_markdown("organ\u00adization")
+    assert "end-to-end" in clean_and_merge_markdown("an end-to-end platform")
+
+
+def test_clean_and_merge_markdown_unwraps_inline_markup() -> None:
+    cleaned = clean_and_merge_markdown("- **»**<sup>The value of AI</sup> and ~~old~~ text")
+    assert "<sup>" not in cleaned
+    assert "»" not in cleaned
+    assert "The value of AI" in cleaned
+    assert "old" in cleaned
+
+
+def test_clean_and_merge_markdown_normalizes_headings() -> None:
+    cleaned = clean_and_merge_markdown("###### **<u>Table of Contents</u>**\nBody.\n")
+    assert "#### Table of Contents" in cleaned
+
+
+def test_clean_and_merge_markdown_strips_toc_dot_leaders() -> None:
+    cleaned = clean_and_merge_markdown("|About This Book ............ 1|\n")
+    assert "...." not in cleaned
+    assert "About This Book" in cleaned
+
+
+def test_clean_and_merge_markdown_is_idempotent() -> None:
+    text = "## Page 1\nRevolu- tionizing <sup>AI</sup>.\nThese materials are © 2024 Wiley. Any dissemination is strictly prohibited.\n"
+    once = clean_and_merge_markdown(text)
+    assert clean_and_merge_markdown(once) == once
+
+
 def test_clean_and_merge_markdown_merges_a_table_split_across_pages() -> None:
     text = (
         "| Name | Value |\n"

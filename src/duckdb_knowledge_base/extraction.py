@@ -28,6 +28,7 @@ import hashlib
 import logging
 import platform
 import re
+import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -41,8 +42,63 @@ BACKEND_PYMUPDF = "pymupdf"
 #: Non-breaking space, which PDF text layers frequently emit.
 NON_BREAKING_SPACE = "\xa0"
 
+#: Soft hyphen (U+00AD) inserted by typesetters inside words; not searchable.
+SOFT_HYPHEN = "\u00ad"
+
 #: Matches a Markdown table separator row.
 _SEPARATOR_ROW = re.compile(r"^\s*\|?[\s:|-]+\|[\s:|-]*$")
+
+#: Matches a synthetic page marker, e.g. ``## Page 1``.
+_PAGE_MARKER = re.compile(r"^#{1,6}\s+Page\s+(\d+)\s*$", re.IGNORECASE)
+
+#: Matches any Markdown heading line.
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
+
+#: Matches a table-of-contents dot-leader tail, e.g. ``.......... 1``.
+#: Allows an optional trailing table pipe so ``|Title .... 1|`` also matches.
+_DOT_LEADER = re.compile(r"\.{3,}\s*\d+\s*\|?\s*$")
+
+#: Running headers/footers that repeat on every page. Explicit patterns only —
+#: a generic "repeated line" rule would delete legitimate body repetition.
+_BOILERPLATE: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^These materials are ©.*strictly prohibited\.?$", re.IGNORECASE),
+    re.compile(r"^CHAPTER\s+\d+\s+.+\s+\d+$"),
+    re.compile(r"^\d+\s+\*\*The Data Intelligence Platform.*\*\*$"),
+    re.compile(r"^\*\*.+\*\*\s+\d+$"),
+    re.compile(r"^\*\*Table of Contents\*\*\s+[ivx]+$", re.IGNORECASE),
+    re.compile(r"^WILEY END USER LICENSE AGREEMENT$"),
+    re.compile(r"^Go to www\.wiley\.com/go/eula.*$"),
+)
+
+#: Common compounds whose hyphen must survive dehyphenation of the space form.
+_COMPOUND_HYPHENS = (
+    "end-to-end",
+    "AI-powered",
+    "AI-driven",
+    "data-driven",
+    "data-intensive",
+    "open-source",
+    "real-time",
+    "cross-team",
+    "multi-hop",
+    "top-k",
+    "follow-up",
+    "well-governed",
+    "non-technical",
+    "cohesive",
+)
+
+#: Inline HTML tags emitted by pymupdf4llm that carry no retrieval value.
+_INLINE_TAG = re.compile(
+    r"<(/?)(sup|sub|u|strong|em|b|i|span|a)[^>]*>", re.IGNORECASE
+)
+_BR_TAG = re.compile(r"<br\s*/?>", re.IGNORECASE)
+_ANY_TAG = re.compile(r"<[^>]+>")
+_STRIKETHROUGH = re.compile(r"~~(.+?)~~")
+_SPACE_BEFORE_PUNCT = re.compile(r"\s+([.,;:!?%\)\]])")
+
+#: A line that is only a dot-leader / folio artefact.
+_FOLIO_ONLY = re.compile(r"^[\s\.·…\d\s]+$")
 
 
 class ExtractionBackend(StrEnum):
@@ -149,18 +205,135 @@ class ExtractionRecord:
 def clean_and_merge_markdown(text: str) -> str:
     """Normalize extracted Markdown and repair tables split across pages.
 
-    Three repairs are applied:
+    Deterministic, idempotent and lossless-by-design (no rewriting, no LLM):
+    each pass is a pure function, so Docling output passes through as a
+    near-no-op and PyMuPDF output is repaired. Order matters; each pass
+    assumes the previous one ran:
 
-    1. Non-breaking spaces become ordinary spaces.
-    2. A table that continues across a page boundary is merged back into one
-       table. The signature is a repeated header row, which is what a page
-       break in the middle of a table produces: the continuation repeats the
-       header and its separator.
-    3. Line endings are normalized to ``\\n`` and the file is written as UTF-8.
+    1. Unicode NFC; non-breaking spaces and soft hyphens removed.
+    2. Running headers/footers and folio-only lines stripped.
+    3. Synthetic page markers de-duplicated; all-identical markers renumbered.
+    4. Line-break / space hyphenation joined back into words.
+    5. Inline HTML, strikethrough, bullet glyphs and space-before-punctuation
+       debris unwrapped; headings de-marked and depth capped at H4.
+    6. Table-of-contents dot-leaders stripped from table rows.
+    7. Tables split across a page boundary merged; mid-table separator rows
+       dropped; trailing spaces removed; 3+ blank lines collapsed to one.
     """
-    cleaned = text.replace(NON_BREAKING_SPACE, " ")
+    cleaned = unicodedata.normalize("NFC", text)
+    cleaned = cleaned.replace(NON_BREAKING_SPACE, " ").replace(SOFT_HYPHEN, "")
     lines = cleaned.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    return "\n".join(_merge_table_blocks(lines))
+    lines = _strip_boilerplate(lines)
+    lines = _dedupe_page_markers(lines)
+    cleaned = _dehyphenate("\n".join(lines))
+    cleaned = _strip_inline_markup(cleaned)
+    lines = _normalize_structure(cleaned.split("\n"))
+    lines = _merge_table_blocks(lines)
+    lines = _collapse_blank_lines([line.rstrip() for line in lines])
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines)
+
+
+def _strip_boilerplate(lines: list[str]) -> list[str]:
+    """Drop running headers/footers and folio-only artefacts."""
+    kept: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if any(pattern.match(stripped) for pattern in _BOILERPLATE):
+            continue
+        if stripped and not stripped.startswith(("|", "#", "-", "```")) and _FOLIO_ONLY.match(stripped):
+            continue
+        kept.append(line)
+    return kept
+
+
+def _dedupe_page_markers(lines: list[str]) -> list[str]:
+    """Collapse consecutive duplicate markers; renumber all-identical markers."""
+    numbers: list[int] = []
+    for line in lines:
+        match = _PAGE_MARKER.match(line.strip())
+        if match:
+            numbers.append(int(match.group(1)))
+    renumber = len(numbers) > 1 and len(set(numbers)) == 1
+    kept: list[str] = []
+    counter = 0
+    previous: int | None = None
+    for line in lines:
+        match = _PAGE_MARKER.match(line.strip())
+        if match is None:
+            kept.append(line)
+            continue
+        number = int(match.group(1))
+        if not renumber and number == previous:
+            continue
+        previous = number
+        counter += 1
+        kept.append(f"## Page {counter if renumber else number}")
+    return kept
+
+
+def _dehyphenate(text: str) -> str:
+    """Join words broken by line-break or space hyphenation.
+
+    Known compounds (``end-to-end``, ``AI-powered``, …) are placeholder-
+    protected so their hyphen survives the space-form rule.
+    """
+    protected = text
+    for compound in _COMPOUND_HYPHENS:
+        protected = protected.replace(compound, compound.replace("-", "\x00"))
+    protected = re.sub(r"([A-Za-z])-\n\s*([A-Za-z])", r"\1\2", protected)
+    protected = re.sub(r"([a-z])-\s+([a-z])", r"\1\2", protected)
+    return protected.replace("\x00", "-")
+
+
+def _strip_inline_markup(text: str) -> str:
+    """Unwrap inline HTML/debris while keeping the words inside it."""
+    text = re.sub(r"([a-z])-\s*\*\*([A-Z])\*\*\s*([a-z])", r"\1\2\3", text)
+    text = _BR_TAG.sub(" ", text)
+    text = _INLINE_TAG.sub("", text)
+    text = _ANY_TAG.sub("", text)
+    text = _STRIKETHROUGH.sub(r"\1", text)
+    text = text.replace("**»**", "").replace("»", "")
+    text = _SPACE_BEFORE_PUNCT.sub(r"\1", text)
+    return text
+
+
+def _normalize_structure(lines: list[str]) -> list[str]:
+    """Normalize bullets, headings and TOC dot-leaders line by line."""
+    normalized: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("|") and _DOT_LEADER.search(stripped):
+            line = re.sub(r"\.{3,}\s*\d+", "", line)
+            stripped = line.strip()
+        heading = _HEADING.match(stripped)
+        if heading and not _PAGE_MARKER.match(stripped):
+            level = min(len(heading.group(1)), 4)
+            title = heading.group(2).replace("**", "").replace("~~", "").strip()
+            if title:
+                normalized.append(f"{'#' * level} {title}")
+                continue
+        line = re.sub(r"^(\s*)-\s*»\s*", r"\1- ", line)
+        normalized.append(line)
+    return normalized
+
+
+def _collapse_blank_lines(lines: list[str]) -> list[str]:
+    """Collapse runs of 3+ blank lines to a single blank line."""
+    collapsed: list[str] = []
+    blanks = 0
+    for line in lines:
+        if not line.strip():
+            blanks += 1
+            if blanks <= 1:
+                collapsed.append(line)
+            continue
+        blanks = 0
+        collapsed.append(line)
+    return collapsed
 
 
 def _merge_table_blocks(lines: list[str]) -> list[str]:
@@ -188,7 +361,13 @@ def _merge_table_blocks(lines: list[str]) -> list[str]:
 
 
 def _merge_table_block(block: list[str]) -> list[str]:
-    """Remove a repeated header row from one run of pipe rows."""
+    """Remove a repeated header row from one run of pipe rows.
+
+    Also drops separator rows that appear mid-table: only the row directly
+    under the header is valid, so a separator left behind by a page break
+    (e.g. a lone ``|---|`` between body rows) would otherwise make the
+    merged block an invalid table.
+    """
     if len(block) < 2:
         return block
 
@@ -204,6 +383,13 @@ def _merge_table_block(block: list[str]) -> list[str]:
                 index += 1
             if merged and _SEPARATOR_ROW.match(merged[-1].strip()):
                 merged.pop()
+            continue
+        if (
+            index > 1
+            and _SEPARATOR_ROW.match(block[index].strip())
+            and len(block[index].strip()) > 1
+        ):
+            index += 1
             continue
         merged.append(block[index])
         index += 1

@@ -139,7 +139,56 @@ which made the agent a no-op on the entire corpus. The corrected rules use
 `count_content_headings()` (which excludes page markers) and
 `count_table_lines()` (which requires a separator row).
 
-## 5. Quality gate
+## 5. Markdown clean-up pipeline (`clean_and_merge_markdown`)
+
+Every buffer file is passed through a deterministic, idempotent cleaner in
+`src/duckdb_knowledge_base/extraction.py`. No LLM rewriting is used — the
+cleaner is lossless by design (it never paraphrases, summarizes, or
+reorders) so the `md_sha256` recorded in `extracted_documents` stays
+reproducible and incremental ingestion remains exact.
+
+Order matters; each pass assumes the previous one ran:
+
+| # | Pass | What it fixes | Why it matters for retrieval |
+| --- | --- | --- | --- |
+| 1 | Unicode NFC; `\xa0` → space; soft hyphen (`U+00AD`) removed | NBSP/soft-hyphen noise from PDF text layers | Soft hyphens split words into unsearchable fragments |
+| 2 | Running header/footer strip (explicit pattern list) + folio-only line drop | `These materials are © … strictly prohibited.`, `CHAPTER 1 … 3`, page folios | ~110 identical chars per page otherwise straddle chunk boundaries and crowd top-k |
+| 3 | Page-marker de-duplication; all-identical markers renumbered by occurrence | Every page labelled `## Page 1` (pymupdf4llm metadata-shape bug) | Every chunk got `page_number=1`; provenance was wrong everywhere |
+| 4 | Dehyphenation (line-break + space forms), compound allowlist (`end-to-end`, `AI-powered`, …) | `revolu- tionizing`, `organ­ization` | Broken words tokenize as two rare fragments; neither dense nor BM25 matches the full word |
+| 5 | Inline markup unwrap (`<sup>`, `<u>`, `~~…~~`, `<br>`), `»` bullet glyph removal, space-before-punctuation fix | `- **»**<sup>…</sup>`, `` `permissions` . `` | Junk tokens enter both the embedding input and the FTS index |
+| 6 | Heading de-marking and depth cap at H4; TOC dot-leader strip (`.... 1`) | `###### **<u>Table of Contents</u>**`, `\|INTRODUCTION.... 1\|` | Uncapped `######` breaks `heading_stack()` nesting; dot-leaders inflate `count_table_lines()` and misclassify the profiler as `TABLE_CENTRIC` |
+| 7 | Cross-page table merge; mid-table separator-row drop; trailing-space trim; 3+ blank lines collapsed to one | Repeated table header after a page break; lone `\|---\|` mid-table | Invalid tables lose row alignment in both chunking and the quality gate |
+
+The table merge keeps the pre-existing behaviour (repeated-header removal)
+and adds the mid-table separator drop: only the row directly under the
+header is a valid separator, so a separator orphaned by a page break
+would otherwise make the merged block invalid.
+
+### Corpus audit (what was found)
+
+Audit of `data/markdown/pymupdf/` (15 buffers; 9 extracted, 6 skipped
+unchanged; Docling buffer empty on macOS). The dominant artefacts, using
+`the-data-intelligence-platform-for-dummies-...pdf.md` as the exemplar:
+
+* Synthetic page markers collapsed to `## Page 1` for every page —
+  root cause was `_chunk_page()` only handling dict-style metadata.
+* Publisher boilerplate repeated on (nearly) every page.
+* Soft hyphens inside words (`organ­ization`) and space hyphenation
+  (`revolu- revolutionizing`).
+* `<sup>`/`<u>`/strikethrough debris and `**»**` bullet glyphs.
+* Headings at `######` with embedded markup.
+* A single-column TOC "table" of 40+ dot-leader rows.
+
+After the cleaner, re-run:
+
+```bash
+uv run duckdb-knowledge-base extract --force   # md_sha256 changes
+uv run duckdb-knowledge-base ingest --full     # rebuild chunks/embeddings
+```
+
+to propagate the repaired text into `chunks`, HNSW and FTS.
+
+## 6. Quality gate
 
 `RAG_QUALITY_GATE_ENABLED` (default `false`) turns on an upstream gate that
 scores each document before it is chunked or embedded. A quarantined document
@@ -154,6 +203,11 @@ The score starts at `1.0`:
 | Corruption | `0.30` | Corrupted characters above 2 % of the document |
 | Severed table | `0.25` each | A pipe block with no separator row |
 | Insufficient content | `0.50` | Fewer than 200 characters |
+| Running-header/footer boilerplate | `0.20` | Boilerplate lines above 3 % of non-empty lines |
+| Inline HTML debris | `0.15` | More than 10 tags per 10k chars |
+| Hyphenation artefacts | `0.15` | More than 5 broken words per 10k chars |
+| Duplicate page markers | `0.20` | More than half the markers repeat one page number |
+| TOC dot-leader lines | `0.10` | More than 20 dot-leader lines |
 
 ### Corruption, not non-ASCII characters
 
@@ -171,7 +225,7 @@ and reported for the audit view, but never penalized.
 The gate is pure text analysis: no model call, no network, and the same input
 always produces the same score.
 
-## 6. Related documents
+## 7. Related documents
 
 * [Roadmap](./roadmap.md) — phase ordering and completion gates.
 * [Plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md) — the buffer,
