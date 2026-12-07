@@ -227,19 +227,106 @@ Searchable structures include:
 - a cosine HNSW vector index over `embedding`; and
 - a DuckDB FTS/BM25 index over `content`.
 
+### Extraction bookkeeping tables
+
+The extraction stage (`extract` / `ingest --full`) persists two additional tables.
+
+#### `extracted_documents`
+
+```sql
+CREATE TABLE IF NOT EXISTS extracted_documents (
+    source VARCHAR NOT NULL,
+    backend VARCHAR NOT NULL,
+    md_path VARCHAR NOT NULL,
+    source_sha256 VARCHAR NOT NULL,
+    source_mtime_ns BIGINT NOT NULL,
+    md_sha256 VARCHAR NOT NULL,
+    table_count INTEGER NOT NULL DEFAULT 0,
+    extraction_ms INTEGER NOT NULL DEFAULT 0,
+    extracted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source, backend)
+);
+```
+
+One row per source document and backend pair. The primary key is `(source, backend)`
+because Docling and PyMuPDF produce different Markdown for the same source file, so
+a single-column key would let one backend's buffer silently overwrite the other's.
+Each backend writes into its own subdirectory under `RAG_MARKDOWN_DIR` (`docling/`
+and `pymupdf/`), and `md_path` records the absolute path of that buffer file.
+
+`source_sha256` is the SHA-256 of the source file; `md_sha256` is the SHA-256 of the
+Markdown buffer. The mtime-based incremental skip compares `source_mtime_ns` against
+the source file's current modification time. Deleting a source removes its buffer
+file and its `extracted_documents` row so an orphaned buffer can never be indexed
+as if it were a current document.
+
+#### `indexed_documents`
+
+```sql
+CREATE TABLE IF NOT EXISTS indexed_documents (
+    source VARCHAR PRIMARY KEY,
+    sha256_hash VARCHAR NOT NULL,
+    mtime_ns BIGINT NOT NULL,
+    file_size BIGINT NOT NULL DEFAULT 0,
+    chunk_count INTEGER NOT NULL DEFAULT 0,
+    indexed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    backend VARCHAR,
+    agent_profile VARCHAR,
+    agent_rationale VARCHAR,
+    quality_score DOUBLE DEFAULT 1.0,
+    is_active BOOLEAN DEFAULT TRUE,
+    review_status VARCHAR DEFAULT 'APPROVED'
+);
+```
+
+One row per indexed source document. It records source-level state: the source hash
+and mtime, byte size, chunk count, and the extraction backend that produced it. The
+profiling agent records its chosen profile and rationale in `agent_profile` and
+`agent_rationale`. The upstream quality gate records `quality_score`, `is_active`,
+and `review_status`; a quarantined document has `review_status = 'NEEDS_REVIEW'` and
+contributes no chunks.
+
 Changing the embedding model or vector dimensions for an existing database
 requires rebuilding or resetting the database because stored vectors must match
 the configured schema.
 
 ## Indexing Architecture
 
-### CLI ingestion flow
+### Extraction stage (`extract`)
 
 ```text
 folder argument
   -> iter_documents recursively
-  -> Docling DocumentConverter (Docker) or PyMuPDF + Vision OCR (macOS)
-  -> Markdown extraction
+  -> Docling DocumentConverter (Docker/Linux) or PyMuPDF + Vision OCR (macOS)
+  -> clean_and_merge_markdown()
+  -> Markdown buffer under RAG_MARKDOWN_DIR/<backend>/
+  -> extracted_documents row (source SHA-256, mtime, md SHA-256, table count, ms)
+```
+
+The `extract` CLI subcommand writes a reviewable Markdown buffer for every supported
+document. Each backend keeps its own buffer directory (`docling/` and `pymupdf/`),
+because the same source file produces different text under each backend. The buffer
+is written to `RAG_MARKDOWN_DIR`, which is `/data/markdown` in Docker or
+`data/markdown` for direct local runs.
+
+An unchanged source is skipped: its recorded modification time still matches and its
+buffer file still exists, so the extractor is never called for it. Deleting a source
+removes its buffer file and its `extracted_documents` row, so an orphaned buffer can
+never be indexed as if it were a current document.
+
+The extraction backend is selected with `RAG_EXTRACT_BACKEND`:
+- `auto` (default) prefers Docling when importable and falls back to PyMuPDF otherwise.
+- `docling` requires Docling and fails loudly when unavailable.
+- `pymupdf` always uses PyMuPDF + Apple Vision OCR.
+
+An explicit `docling` request fails at startup rather than writing a differently
+shaped buffer under the same name.
+
+### Indexing stage (`ingest`)
+
+```text
+Markdown buffer (or source files)
+  -> profiling agent (heuristic by default; llm opt-in)
   -> text chunking
   -> Ollama document embeddings
   -> DuckDB source replacement
@@ -247,9 +334,39 @@ folder argument
   -> HNSW index recreation
 ```
 
-The CLI calls `ingest_folder()` with a folder. The default is
-`RAG_INGEST_DIR`, which is `/data/ingestion` in Docker or `./data/ingestion` for direct local
-runs.
+`ingest_folder()` walks the configured document folder (`RAG_INGEST_DIR` by default).
+When `RAG_MARKDOWN_BUFFER_ENABLED=true`, it reads each document's Markdown buffer
+instead of re-extracting, so a manual edit to a buffer file is picked up by the next
+`ingest`. Plain `.md`, `.txt`, and `.docx` files keep the direct path.
+
+The profiling agent (`RAG_AGENT_MODE`) classifies each document as `TABLE_CENTRIC`,
+`HIERARCHICAL`, or `DENSE_NARRATIVE` and records the chosen profile and its rationale
+on `indexed_documents`. The heuristic backend is deterministic and makes no model
+call; the `llm` backend asks the chat model and falls back to the heuristic on an
+unparsable reply.
+
+The upstream quality gate (`RAG_QUALITY_GATE_ENABLED`, disabled by default) scores
+each staged Markdown document before it is chunked or embedded. It is pure text
+analysis — no model call, no network. A failing document is quarantined as
+`NEEDS_REVIEW`, keeps its metadata row, contributes no chunks, and is removed from
+the folder snapshot so its stale chunks cannot be retrieved.
+
+Chunks are divided with `chunk_text()` using `RAG_CHUNK_SIZE` and
+`RAG_CHUNK_OVERLAP`; empty passages are omitted. Embedding work is batched by
+`RAG_EMBEDDING_BATCH_SIZE` chunks per Ollama request.
+
+### Transaction and index behavior
+
+Before indexing, the HNSW vector index is dropped. During indexing:
+
+1. source rows are replaced in separate transactions;
+2. matching document chunks and embeddings are inserted together; and
+3. any failure in the embedding/storage step rolls back the transaction for that
+   source.
+
+After all sources are processed, the FTS index is refreshed and the HNSW index is
+recreated in `finally` blocks. This behavior is intended to leave retrieval
+structures valid if parsing or embedding work fails.
 
 ### Web ingestion flow
 
@@ -262,40 +379,22 @@ browser file uploader
   -> rerun Streamlit UI
 ```
 
-The web interface can index:
-
-- newly uploaded files; or
-- files already present in the mounted documents folder.
-
-In both cases, indexing scans the configured folder and may reprocess every
-supported document. It is not an incremental document watcher.
+The web interface can index newly uploaded files or files already present in the
+mounted documents folder. In both cases, indexing scans the configured folder and may
+reprocess every supported document. It is not an incremental document watcher.
 
 ### Parsing and chunking
 
-Docker ingestion converts PDF and image source files with Docling when
-available and exports text to Markdown. Direct macOS ingestion extracts PDF
-text with PyMuPDF and uses Apple Vision OCR for images and scanned PDF pages.
-Markdown and plain text files are read as UTF-8. DOCX files are converted from
-paragraph and table content with `python-docx`. `chunk_text()` divides the
-extracted text into passages using
+Docker ingestion converts PDF and image source files with Docling when available and
+exports text to Markdown. Direct macOS ingestion extracts PDF text with PyMuPDF and
+uses Apple Vision OCR for images and scanned PDF pages. Markdown and plain text files
+are read as UTF-8. DOCX files are converted from paragraph and table content with
+`python-docx`. `chunk_text()` divides the extracted text into passages using
 `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are omitted.
 
 Embedding work is batched. The application sends up to `RAG_EMBEDDING_BATCH_SIZE`
-chunks per Ollama embedding request, while grouping source/chunk records to keep source replacement
-transactional.
-
-### Transaction and index behavior
-
-Before indexing, the HNSW vector index is dropped. During indexing:
-
-1. source rows are replaced in separate transactions;
-2. matching document chunks and embeddings are inserted together; and
-3. any failure in the embedding/storage step rolls back the transaction for that
-   source.
-
-After all sources are processed, the FTS index is refreshed and the HNSW index
-is recreated in `finally` blocks. This behavior is intended to leave retrieval
-structures valid if parsing or embedding work fails.
+chunks per Ollama embedding request, while grouping source/chunk records to keep
+source replacement transactional.
 
 ## Query Architecture
 
@@ -459,6 +558,12 @@ and an optional `.env` file.
 | `RAG_MULTI_HOP_ENABLED` | `false` | `false` | Enable one evidence-gap follow-up retrieval |
 | `RAG_MAX_HOPS` | `1` | `1` | Maximum retrieval rounds (`1` or `2`) |
 | `RAG_FOLLOW_UP_MAX_CHARS` | `256` | `256` | Maximum follow-up query length |
+| `RAG_MARKDOWN_DIR` | `data/markdown` | `data/markdown` | Root directory for the reviewable Markdown extraction buffers |
+| `RAG_EXTRACT_BACKEND` | `auto` | `auto` | Extraction backend: `auto`, `docling`, or `pymupdf` |
+| `RAG_MARKDOWN_BUFFER_ENABLED` | `false` | `false` | Index from the Markdown buffer instead of re-extracting |
+| `RAG_AGENT_MODE` | `heuristic` | `heuristic` | Per-document profiling: `heuristic` or `llm` |
+| `RAG_QUALITY_GATE_ENABLED` | `false` | `false` | Quarantine documents that fail the upstream quality gate |
+| `RAG_QUALITY_GATE_MIN_SCORE` | `0.75` | `0.75` | Minimum quality score for a document to be indexed |
 
 Positive integers are validated for context length, output length, embedding
 dimensions, history turns, rewrite limits, top-k, chunk boundaries, embedding
@@ -483,9 +588,15 @@ not published to `0.0.0.0` on the host.
 ### Ingest from the CLI
 
 ```bash
+docker compose run --rm rag extract
+docker compose run --rm rag ingest --full
 docker compose run --rm rag ingest
 docker compose run --rm rag ingest ./my-documents
 ```
+
+Run `extract` to write reviewable Markdown buffers for every supported document,
+then `ingest --full` to chain extraction and indexing, or `ingest` alone to index
+from source files (or buffers when `RAG_MARKDOWN_BUFFER_ENABLED=true`).
 
 ### Ask from the CLI
 
@@ -499,6 +610,8 @@ docker compose run --rm rag ask "Compare the architectures" --top-k 10
 ```bash
 uv sync
 uv run streamlit run src/duckdb_knowledge_base/app.py
+uv run duckdb-knowledge-base extract
+uv run duckdb-knowledge-base ingest --full
 uv run duckdb-knowledge-base ingest
 uv run duckdb-knowledge-base ask "What are the key findings?"
 ```
@@ -515,9 +628,11 @@ uv run duckdb-knowledge-base benchmark-diff \
 ```
 
 Evaluation reports carry stage-level telemetry: per-stage latencies
-(`query_embed_ms`, `vector_fts_ms`, `llm_generate_ms`), retrieval counters, the
-DuckDB allocator footprint, the database file size, and a snapshot of the models,
-chunking settings, and feature flags that produced the run. `benchmark-diff`
+(`parse_ms`, `extract_ms`, `quality_gate_ms`, `profile_ms`, `chunk_ms`,
+`embed_ms`, `duckdb_write_ms` for ingestion;
+`query_embed_ms`, `vector_fts_ms`, `llm_generate_ms` for retrieval), retrieval
+counters, the DuckDB allocator footprint, the database file size, and a snapshot
+of the models, chunking settings, and feature flags that produced the run. `benchmark-diff`
 compares two reports and prints a Markdown delta table for quality, latency, and
 memory metrics.
 
@@ -608,7 +723,11 @@ locking checks, per-user document isolation, and asynchronous query progress.
 | CLI commands | `src/duckdb_knowledge_base/cli.py` |
 | Streamlit UI | `src/duckdb_knowledge_base/app.py` |
 | Document discovery and ingestion | `src/duckdb_knowledge_base/ingestion.py` |
+| Extraction backends and buffers | `src/duckdb_knowledge_base/extraction.py` |
 | Chunk and retrieval storage | `src/duckdb_knowledge_base/store.py` |
+| Document profiling agent | `src/duckdb_knowledge_base/agent_profiler.py` |
+| Upstream quality gate | `src/duckdb_knowledge_base/quality.py` |
+| Chunking primitives | `src/duckdb_knowledge_base/chunking.py` |
 | Embedding query formatting | `src/duckdb_knowledge_base/embeddings.py` |
 | Retrieval and generation | `src/duckdb_knowledge_base/rag.py` |
 | Conversation persistence and orchestration | `src/duckdb_knowledge_base/conversation.py` |
