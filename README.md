@@ -83,6 +83,78 @@ uv run duckdb-knowledge-base ingest
 uv run duckdb-knowledge-base ask "Summarize the key findings"
 ```
 
+## Ingest documents locally
+
+For direct `uv` runs without Docker, use the same `ingest` command. Ollama must be running on your host.
+
+### 1. Start Ollama and pull the embedding model
+
+```bash
+ollama pull nomic-embed-text
+ollama serve   # if Ollama is not already running
+```
+
+### 2. Prepare your documents
+
+Create the default documents folder and add supported files:
+
+```bash
+mkdir -p data/ingestion
+# copy your PDFs, DOCX, Markdown, plain text, PNG, or JPG files here
+```
+
+Supported file types: PDF, DOCX, Markdown, plain text, PNG, and JPG.
+
+### 3. Install dependencies and ingest
+
+```bash
+uv sync
+uv run duckdb-knowledge-base ingest
+```
+
+This scans `data/ingestion`, extracts text from each document, chunks it, embeds the chunks via Ollama, and stores everything in `./data/rag.duckdb`.
+
+### 4. Two-stage extraction (optional)
+
+To write reviewable Markdown buffers before indexing, run `extract` first:
+
+```bash
+uv run duckdb-knowledge-base extract
+uv run duckdb-knowledge-base ingest --full
+```
+
+`extract` writes buffers under `data/markdown/<backend>/` (one per extraction backend). On macOS this uses PyMuPDF + Apple Vision OCR and avoids Docling's heavy dependencies; on Linux/Docker it uses Docling when available. You can open a buffer `.md`, correct it manually, then run `ingest` to pick up the edit (when `RAG_MARKDOWN_BUFFER_ENABLED=true` is set).
+
+### 5. Ingest a different folder
+
+By default `ingest` scans `RAG_INGEST_DIR` (`data/ingestion`). Point it elsewhere with a folder argument:
+
+```bash
+uv run duckdb-knowledge-base ingest ./my-documents
+```
+
+Or override via environment:
+
+```bash
+RAG_INGEST_DIR=./my-documents uv run duckdb-knowledge-base ingest
+```
+
+### 6. Verify ingestion
+
+Ask a question against your index:
+
+```bash
+uv run duckdb-knowledge-base ask "What is this about?"
+```
+
+Or open the Streamlit UI to see document and passage counts in the sidebar:
+
+```bash
+uv run streamlit run src/duckdb_knowledge_base/app.py
+```
+
+Re-running `ingest` re-processes every supported file (true incremental, hash-based skipping of unchanged files during indexing is not yet implemented; only the extraction stage skips unchanged sources by modification time).
+
 To persist a conversation:
 
 ```bash
