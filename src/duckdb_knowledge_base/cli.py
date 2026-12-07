@@ -21,7 +21,12 @@ from duckdb_knowledge_base.evaluation import (
     run_evaluation,
     telemetry_summary,
 )
-from duckdb_knowledge_base.ingestion import ingest_folder
+from duckdb_knowledge_base.extraction import (
+    buffer_directory,
+    describe_backend,
+    resolve_backend,
+)
+from duckdb_knowledge_base.ingestion import extract_documents, ingest_folder
 from duckdb_knowledge_base.rag import ask_chat, create_rag_pipeline
 from duckdb_knowledge_base.store import ChunkStore
 from duckdb_knowledge_base.telemetry import RunTelemetry, config_snapshot
@@ -43,6 +48,32 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="?",
         type=Path,
         help="Folder to scan (defaults to RAG_INGEST_DIR or ./data/ingestion)",
+    )
+    ingest_parser.add_argument(
+        "--full",
+        action="store_true",
+        help="Run the extraction stage first, then index the resulting buffers",
+    )
+    ingest_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-extract and re-index every file regardless of its recorded hash",
+    )
+
+    extract_parser = commands.add_parser(
+        "extract",
+        help="Extract documents into the backend's reviewable Markdown buffer",
+    )
+    extract_parser.add_argument(
+        "folder",
+        nargs="?",
+        type=Path,
+        help="Folder to scan (defaults to RAG_INGEST_DIR or ./data/ingestion)",
+    )
+    extract_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-extract every file regardless of its recorded hash",
     )
 
     ask_parser = commands.add_parser("ask", help="Ask a question about indexed documents")
@@ -115,6 +146,37 @@ def _write_report(report: dict[str, object], output: Path | None) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(payload + "\n", encoding="utf-8")
     print(f"Wrote evaluation report to {output}")
+
+
+def _run_extraction(settings: Settings, folder: Path, force: bool) -> None:
+    """Run the extraction stage and print a summary.
+
+    The backend is resolved from the platform and the configured preference, so
+    the same command produces the Docling buffer on Linux/Docker and the
+    PyMuPDF buffer on macOS.
+    """
+    backend = resolve_backend(settings.extract_backend)
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
+        extracted, skipped, failed = extract_documents(
+            folder,
+            settings,
+            store,
+            backend=backend,
+            force=force,
+        )
+    print(f"Backend: {describe_backend(backend)}")
+    print(f"Buffer: {buffer_directory(settings.markdown_dir, backend)}")
+    print(f"Extracted: {extracted} | Skipped: {skipped} | Failed: {failed}")
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -340,8 +402,13 @@ def main(argv: Sequence[str] | None = None) -> None:
 
         if args.command == "ingest":
             folder = args.folder or settings.documents_path
+            if args.full:
+                _run_extraction(settings, folder, args.force)
             count = ingest_folder(folder, settings, store)
             print(f"Indexed {count} chunks.")
+        elif args.command == "extract":
+            folder = args.folder or settings.documents_path
+            _run_extraction(settings, folder, args.force)
         else:
             answer = create_rag_pipeline(settings, store).ask(
                 args.question,

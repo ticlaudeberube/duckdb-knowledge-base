@@ -49,6 +49,25 @@ def _bool_from_env(name: str, default: str) -> bool:
     return value in {"true", "1", "yes"}
 
 
+def _enum_from_env(name: str, default: str, allowed: tuple[str, ...]) -> str:
+    """Read an enumerated setting and reject unknown values at startup.
+
+    An unknown mode is a configuration mistake, so it fails loudly instead of
+    silently falling back to a default the operator did not ask for.
+    """
+    value = os.getenv(name, default).strip().lower()
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}")
+    return value
+
+
+def _float_from_env(name: str, default: str) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except ValueError as error:
+        raise ValueError(f"{name} must be a number") from error
+
+
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
@@ -75,6 +94,12 @@ class Settings:
     multi_hop_enabled: bool
     max_hops: int
     follow_up_max_chars: int
+    markdown_dir: Path
+    markdown_buffer_enabled: bool
+    extract_backend: str
+    agent_mode: str
+    quality_gate_min_score: float
+    quality_gate_enabled: bool
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -104,6 +129,21 @@ class Settings:
         if max_hops > 2:
             raise ValueError("RAG_MAX_HOPS must be 1 or 2")
         follow_up_max_chars = _positive_int_from_env("RAG_FOLLOW_UP_MAX_CHARS", "256")
+        markdown_buffer_enabled = _bool_from_env("RAG_MARKDOWN_BUFFER_ENABLED", "false")
+        extract_backend = _enum_from_env(
+            "RAG_EXTRACT_BACKEND",
+            "auto",
+            ("auto", "docling", "pymupdf"),
+        )
+        agent_mode = _enum_from_env(
+            "RAG_AGENT_MODE",
+            "heuristic",
+            ("heuristic", "llm"),
+        )
+        quality_gate_min_score = _float_from_env("RAG_QUALITY_GATE_MIN_SCORE", "0.75")
+        if not 0.0 <= quality_gate_min_score <= 1.0:
+            raise ValueError("RAG_QUALITY_GATE_MIN_SCORE must be between 0.0 and 1.0")
+        quality_gate_enabled = _bool_from_env("RAG_QUALITY_GATE_ENABLED", "false")
 
         memory_limit = os.getenv("DUCKDB_MEMORY_LIMIT", "4GB")
         if not MEMORY_LIMIT_PATTERN.fullmatch(memory_limit):
@@ -137,4 +177,10 @@ class Settings:
             multi_hop_enabled=multi_hop_enabled,
             max_hops=max_hops,
             follow_up_max_chars=follow_up_max_chars,
+            markdown_dir=Path(os.getenv("RAG_MARKDOWN_DIR", "data/markdown")),
+            markdown_buffer_enabled=markdown_buffer_enabled,
+            extract_backend=extract_backend,
+            agent_mode=agent_mode,
+            quality_gate_min_score=quality_gate_min_score,
+            quality_gate_enabled=quality_gate_enabled,
         )

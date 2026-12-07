@@ -315,7 +315,9 @@ def test_ingest_folder_falls_back_when_docling_cannot_import(monkeypatch, tmp_pa
     monkeypatch.setattr(
         ingestion,
         "_embed_and_store_sources",
-        lambda sources, _settings, _client, _store: sum(len(chunks) for _, chunks in sources),
+        lambda sources, _settings, _client, _store, _embedder=None: sum(
+            len(chunks) for _, chunks in sources
+        ),
     )
 
     original_import = builtins.__import__

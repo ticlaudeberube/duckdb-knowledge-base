@@ -1,15 +1,29 @@
 import logging
 import tempfile
+import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import ollama
 import pymupdf
 
+from duckdb_knowledge_base.agent_profiler import DocumentProfiler, HeuristicProfiler
 from duckdb_knowledge_base.chunking import chunk_text
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.embeddings import format_embedding_input
+from duckdb_knowledge_base.extraction import (
+    ExtractionBackend,
+    buffer_directory,
+    clean_and_merge_markdown,
+    compute_file_sha256,
+    compute_sha256,
+    count_markdown_tables,
+    resolve_backend,
+    resolve_backend_leniently,
+)
 from duckdb_knowledge_base.protocols import ChunkWriter, DocumentEmbedder
+from duckdb_knowledge_base.quality import compute_markdown_quality
 from duckdb_knowledge_base.store import ChunkStore
 from duckdb_knowledge_base.telemetry import RunTelemetry
 
@@ -23,21 +37,36 @@ SUPPORTED_EXTENSIONS = {
     ".docx",
 }
 
+#: Extensions whose content is produced by a PDF/image extraction backend.
+#: These are the documents that benefit from the reviewable Markdown buffer.
+BUFFERABLE_EXTENSIONS = {".pdf", ".png", ".jpg"}
+
 
 class OllamaDocumentEmbedder:
+    """The single Ollama document-embedding adapter.
+
+    Every ingestion path routes through this class. It applies the Nomic task
+    prefix, batches requests, and validates the returned count and dimensions
+    at the boundary, so a provider that returns malformed results fails in one
+    place rather than three.
+    """
+
     def __init__(
         self,
-        host: str,
+        host: str | None,
         model: str,
         dimensions: int,
         batch_size: int,
+        client: ollama.Client | None = None,
     ) -> None:
-        self._client = ollama.Client(host=host)
+        self._client = client if client is not None else ollama.Client(host=host)
         self._model = model
         self._dimensions = dimensions
         self._batch_size = batch_size
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
         embeddings: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
             batch = texts[start : start + self._batch_size]
@@ -72,6 +101,8 @@ class NativeDocumentExtractor:
 
 
 class DoclingDocumentExtractor:
+    """Docling backend, available on Linux/Docker only."""
+
     def __init__(self) -> None:
         from docling.document_converter import DocumentConverter
 
@@ -82,25 +113,58 @@ class DoclingDocumentExtractor:
         return result.document.export_to_markdown()
 
 
+class PyMuPDFDocumentExtractor:
+    """PyMuPDF backend, the direct macOS path.
+
+    The backend is named explicitly so that the extraction record can state
+    which produced a given buffer, instead of inferring it from the platform
+    after the fact.
+    """
+
+    def extract(self, filepath: Path) -> str:
+        suffix = filepath.suffix.lower()
+        if suffix in {".txt", ".md", ".docx"}:
+            return NativeDocumentExtractor().extract(filepath)
+        if suffix == ".pdf":
+            return extract_pdf_text(filepath)
+        return extract_image_text(filepath)
+
+
 class RoutedDocumentExtractor:
-    def __init__(self) -> None:
+    """Route each document to the backend that can handle it.
+
+    The router prefers Docling when it is importable, because it produces
+    richer Markdown, and falls back to the native PyMuPDF path otherwise. The
+    fallback is per-document, so one bad file does not switch the backend for
+    the whole corpus.
+    """
+
+    def __init__(self, preferred: ExtractionBackend | None = None) -> None:
         self._native = NativeDocumentExtractor()
-        try:
-            self._docling = DoclingDocumentExtractor()
-        except (ImportError, OSError) as error:
-            self._docling = None
-            LOGGER.warning(
-                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                "where available.",
-                error,
-            )
-        except Exception as error:  # noqa: BLE001 - third-party initialization varies
-            self._docling = None
-            LOGGER.warning(
-                "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
-                "where available.",
-                error,
-            )
+        self._preferred = preferred
+        self._docling = None
+        if preferred is not ExtractionBackend.PYMUPDF:
+            try:
+                self._docling = DoclingDocumentExtractor()
+            except (ImportError, OSError) as error:
+                self._docling = None
+                LOGGER.warning(
+                    "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+                    "where available.",
+                    error,
+                )
+            except Exception as error:  # noqa: BLE001 - third-party initialization varies
+                self._docling = None
+                LOGGER.warning(
+                    "Docling is unavailable (%s); using PyMuPDF and native macOS Vision OCR "
+                    "where available.",
+                    error,
+                )
+
+    @property
+    def backend(self) -> ExtractionBackend:
+        """Return the backend this router will use for PDF and image files."""
+        return ExtractionBackend.DOCLING if self._docling is not None else ExtractionBackend.PYMUPDF
 
     def extract(self, filepath: Path) -> str:
         suffix = filepath.suffix.lower()
@@ -177,6 +241,134 @@ def iter_documents(folder: Path) -> Iterator[Path]:
     )
 
 
+@dataclass(frozen=True)
+class ExtractionOutcome:
+    """The result of extracting one source document into the buffer."""
+
+    source: str
+    backend: str
+    md_path: Path
+    text: str
+    extracted: bool
+
+
+def buffer_path_for(root: Path, backend: ExtractionBackend, source_path: Path) -> Path:
+    """Return the buffer path for ``source_path`` under ``backend``.
+
+    The source file name is preserved and flattened, with a short hash of the
+    parent directory appended so two files with the same name in different
+    folders do not collide. The original suffix is kept so the backend that
+    produced the buffer stays visible from the file name alone.
+    """
+    digest = compute_sha256(str(source_path.parent).encode("utf-8"))[:8]
+    stem = source_path.name[: -len(source_path.suffix)] if source_path.suffix else source_path.name
+    return root / f"{stem}-{digest}{source_path.suffix}.md"
+
+
+def extract_documents(
+    folder: Path,
+    settings: Settings,
+    store: ChunkStore,
+    *,
+    document_extractor: object | None = None,
+    backend: ExtractionBackend | None = None,
+    force: bool = False,
+    telemetry: RunTelemetry | None = None,
+) -> tuple[int, int, int]:
+    """Extract every supported document into the backend's Markdown buffer.
+
+    Returns ``(extracted, skipped, failed)``. An unchanged source is skipped:
+    its recorded modification time and size still match, so the extractor is
+    never called for it.
+    """
+    telemetry = telemetry if telemetry is not None else RunTelemetry()
+    if backend is None:
+        backend = resolve_backend(getattr(settings, "extract_backend", "auto"))
+    root = buffer_directory(settings.markdown_dir, backend)
+    root.mkdir(parents=True, exist_ok=True)
+
+    extractor = (
+        document_extractor if document_extractor is not None else RoutedDocumentExtractor(backend)
+    )
+
+    extracted = 0
+    skipped = 0
+    failed = 0
+    seen: set[str] = set()
+
+    for filepath in iter_documents(folder):
+        source = str(filepath.resolve())
+        seen.add(source)
+        stat = filepath.stat()
+        existing = store.get_extraction(source, backend.value)
+
+        if existing is not None and not force:
+            recorded_mtime = int(existing[4])
+            md_path = Path(str(existing[2]))
+            if recorded_mtime == stat.st_mtime_ns and md_path.exists():
+                skipped += 1
+                continue
+
+        try:
+            with telemetry.measure("extract_ms"):
+                started = time.perf_counter()
+                raw = extractor.extract(filepath)
+                elapsed_ms = int((time.perf_counter() - started) * 1000)
+            text = clean_and_merge_markdown(raw)
+        except Exception as error:
+            failed += 1
+            LOGGER.exception("Extraction failed for %s", filepath)
+            LOGGER.debug("Extraction error details: %s", error)
+            continue
+
+        if not text.strip():
+            failed += 1
+            LOGGER.warning("No text extracted for %s", filepath)
+            continue
+
+        md_path = buffer_path_for(root, backend, filepath)
+        md_path.write_text(text, encoding="utf-8")
+        store.record_extraction(
+            source=source,
+            backend=backend.value,
+            md_path=str(md_path),
+            source_sha256=compute_file_sha256(filepath),
+            source_mtime_ns=stat.st_mtime_ns,
+            md_sha256=compute_sha256(text.encode("utf-8")),
+            table_count=count_markdown_tables(text),
+            extraction_ms=elapsed_ms,
+        )
+        extracted += 1
+
+    purge_orphan_buffers(store, backend, seen)
+    return extracted, skipped, failed
+
+
+def purge_orphan_buffers(
+    store: ChunkStore,
+    backend: ExtractionBackend,
+    live_sources: set[str],
+) -> int:
+    """Delete buffers and records whose source no longer exists.
+
+    An orphaned buffer must never be indexed as if it were a current document,
+    so both the Markdown file and its bookkeeping row are removed.
+    """
+    removed = 0
+    for record in store.list_extractions(backend.value):
+        source = str(record[0])
+        if source in live_sources:
+            continue
+        md_path = Path(str(record[2]))
+        if md_path.exists():
+            md_path.unlink()
+        store.delete_extraction(source, backend.value)
+        removed += 1
+    if removed:
+        LOGGER.info("Removed %d orphaned %s buffer(s)", removed, backend.value)
+    return removed
+
+
 def _embed_and_store_sources(
     sources: list[tuple[str, list[str]]],
     settings: Settings,
@@ -185,31 +377,12 @@ def _embed_and_store_sources(
     document_embedder: DocumentEmbedder | None = None,
 ) -> int:
     texts = [chunk for _, chunks in sources for chunk in chunks]
-    if document_embedder is None:
-        embeddings = []
-        for start in range(0, len(texts), settings.embedding_batch_size):
-            batch = texts[start : start + settings.embedding_batch_size]
-            batch_embeddings = ollama_client.embed(
-                model=settings.embedding_model,
-                input=[
-                    format_embedding_input(chunk, settings.embedding_model, "document")
-                    for chunk in batch
-                ],
-            ).embeddings
-            if len(batch_embeddings) != len(batch):
-                raise RuntimeError(
-                    f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
-                )
-            if any(
-                len(embedding) != settings.embedding_dimensions for embedding in batch_embeddings
-            ):
-                raise ValueError(
-                    f"Embedding model {settings.embedding_model!r} did not return "
-                    f"{settings.embedding_dimensions}-dimensional vectors"
-                )
-            embeddings.extend(batch_embeddings)
-    else:
-        embeddings = document_embedder.embed_documents(texts)
+    embedder = document_embedder or _default_embedder(settings, ollama_client)
+    embeddings = embedder.embed_documents(texts)
+    if len(embeddings) != len(texts):
+        raise RuntimeError(
+            f"Embedding provider returned {len(embeddings)} embeddings for {len(texts)} chunks"
+        )
     offset = 0
     for source, chunks in sources:
         source_embeddings = embeddings[offset : offset + len(chunks)]
@@ -224,6 +397,100 @@ def _embed_and_store_sources(
     return len(texts)
 
 
+def _default_embedder(
+    settings: Settings,
+    client: ollama.Client | None = None,
+) -> DocumentEmbedder:
+    """Return the one Ollama document embedder every path uses.
+
+    The host is only read when no client was supplied, so a caller that
+    already owns a client does not need the setting at all.
+    """
+    return OllamaDocumentEmbedder(
+        getattr(settings, "ollama_host", None),
+        settings.embedding_model,
+        settings.embedding_dimensions,
+        settings.embedding_batch_size,
+        client=client,
+    )
+
+
+def _resolve_profiler(settings: Settings) -> DocumentProfiler:
+    """Return the profiler for the configured agent mode.
+
+    The heuristic backend is the default and makes no model call, so the same
+    document always profiles the same way.
+    """
+    mode = getattr(settings, "agent_mode", "heuristic")
+    if mode == "llm":
+        from duckdb_knowledge_base.agent_profiler import LlmProfiler
+
+        return LlmProfiler(
+            settings.ollama_host,
+            settings.chat_model,
+            fallback=HeuristicProfiler(),
+        )
+    return HeuristicProfiler()
+
+
+def _load_document_text(
+    filepath: Path,
+    settings: Settings,
+    store: ChunkStore,
+    backend: ExtractionBackend,
+) -> str:
+    """Return the text to index for ``filepath``.
+
+    When the Markdown buffer is enabled, a buffered document is read from the
+    buffer instead of being extracted again. The buffer is the reviewable
+    artifact, so re-indexing it after a manual edit must not require the
+    original extractor to run again.
+    """
+    source = str(filepath.resolve())
+    record = store.get_extraction(source, backend.value)
+    if record is not None:
+        md_path = Path(str(record[2]))
+        if md_path.exists():
+            return md_path.read_text(encoding="utf-8")
+    return ""
+
+
+def _record_document_state(
+    store: ChunkStore,
+    source: str,
+    filepath: Path,
+    backend: ExtractionBackend,
+    quality_score: float,
+    review_status: str,
+    agent_profile: str | None,
+    agent_rationale: str | None,
+    chunk_count: int,
+) -> None:
+    """Record the indexed state of one document.
+
+    A quarantined document still gets a row, with ``NEEDS_REVIEW``, so it
+    remains visible in the audit view and can be restored after a manual edit.
+    """
+    if not hasattr(store, "record_indexed_document"):
+        return
+    try:
+        stat = filepath.stat()
+    except OSError:
+        stat = None
+    store.record_indexed_document(
+        source=source,
+        sha256_hash=compute_file_sha256(filepath) if stat is not None else "",
+        mtime_ns=stat.st_mtime_ns if stat is not None else 0,
+        file_size=stat.st_size if stat is not None else 0,
+        chunk_count=chunk_count,
+        backend=backend.value,
+        agent_profile=agent_profile,
+        agent_rationale=agent_rationale,
+        quality_score=quality_score,
+        review_status=review_status,
+    )
+
+
 def ingest_folder(
     folder: Path,
     settings: Settings,
@@ -231,10 +498,13 @@ def ingest_folder(
     *,
     document_embedder: DocumentEmbedder | None = None,
     document_extractor: "object | None" = None,
+    profiler: DocumentProfiler | None = None,
     telemetry: RunTelemetry | None = None,
 ) -> int:
     if document_extractor is None:
-        document_extractor = RoutedDocumentExtractor()
+        document_extractor = RoutedDocumentExtractor(
+            resolve_backend_leniently(getattr(settings, "extract_backend", "auto"))
+        )
     telemetry = telemetry if telemetry is not None else RunTelemetry()
     ollama_client = ollama.Client(host=settings.ollama_host)
     files = list(iter_documents(folder))
@@ -249,13 +519,25 @@ def ingest_folder(
         staged_sources: dict[str, list[str]] = {}
         failed_sources: set[str] = set()
         empty_sources: set[str] = set()
+        use_buffer = bool(getattr(settings, "markdown_buffer_enabled", False))
+        backend = resolve_backend_leniently(getattr(settings, "extract_backend", "auto"))
+        active_profiler = profiler if profiler is not None else _resolve_profiler(settings)
+        min_score = float(getattr(settings, "quality_gate_min_score", 0.75))
+        gate_enabled = bool(getattr(settings, "quality_gate_enabled", False))
 
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
             try:
-                with telemetry.measure("parse_ms"):
-                    markdown = document_extractor.extract(filepath)
+                if use_buffer:
+                    with telemetry.measure("parse_ms"):
+                        markdown = _load_document_text(filepath, settings, store, backend)
+                    if not markdown:
+                        with telemetry.measure("parse_ms"):
+                            markdown = document_extractor.extract(filepath)
+                else:
+                    with telemetry.measure("parse_ms"):
+                        markdown = document_extractor.extract(filepath)
             except Exception as error:
                 failed_count += 1
                 failed_sources.add(source)
@@ -266,6 +548,35 @@ def ingest_folder(
                 empty_sources.add(source)
                 LOGGER.warning("No text found; removing stale chunks for %s", filepath)
                 continue
+
+            with telemetry.measure("quality_gate_ms"):
+                quality = compute_markdown_quality(markdown)
+            if gate_enabled and quality.score < min_score:
+                # The document keeps its metadata row so it can be restored
+                # after a manual edit, but it contributes no chunks.
+                LOGGER.warning(
+                    "Quarantining %s (quality %.2f): %s",
+                    filepath,
+                    quality.score,
+                    "; ".join(quality.reasons),
+                )
+                _record_document_state(
+                    store,
+                    source,
+                    filepath,
+                    backend,
+                    quality.score,
+                    "NEEDS_REVIEW",
+                    None,
+                    None,
+                    0,
+                )
+                empty_sources.add(source)
+                continue
+
+            with telemetry.measure("profile_ms"):
+                profile = active_profiler.profile(markdown)
+
             with telemetry.measure("chunk_ms"):
                 chunks = [
                     chunk
@@ -278,38 +589,24 @@ def ingest_folder(
                 ]
             if chunks:
                 staged_sources[source] = chunks
+                _record_document_state(
+                    store,
+                    source,
+                    filepath,
+                    backend,
+                    quality.score,
+                    "APPROVED",
+                    profile.name,
+                    profile.rationale,
+                    len(chunks),
+                )
             else:
                 empty_sources.add(source)
 
         texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
         with telemetry.measure("embed_ms"):
-            if document_embedder is not None:
-                embeddings = document_embedder.embed_documents(texts)
-            else:
-                embeddings = []
-                for start in range(0, len(texts), settings.embedding_batch_size):
-                    batch = texts[start : start + settings.embedding_batch_size]
-                    batch_embeddings = ollama_client.embed(
-                        model=settings.embedding_model,
-                        input=[
-                            format_embedding_input(chunk, settings.embedding_model, "document")
-                            for chunk in batch
-                        ],
-                    ).embeddings
-                    if len(batch_embeddings) != len(batch):
-                        raise RuntimeError(
-                            f"Ollama returned {len(batch_embeddings)} embeddings "
-                            f"for {len(batch)} chunks"
-                        )
-                    if any(
-                        len(embedding) != settings.embedding_dimensions
-                        for embedding in batch_embeddings
-                    ):
-                        raise ValueError(
-                            f"Embedding model {settings.embedding_model!r} did not return "
-                            f"{settings.embedding_dimensions}-dimensional vectors"
-                        )
-                    embeddings.extend(batch_embeddings)
+            embedder = document_embedder or _default_embedder(settings, ollama_client)
+            embeddings = embedder.embed_documents(texts)
 
         if len(embeddings) != len(texts):
             raise RuntimeError(
@@ -366,38 +663,13 @@ def ingest_folder(
         nonlocal indexed, pending_chunk_count
         if pending_sources:
             with telemetry.measure("embed_ms"):
-                if document_embedder is None:
-                    if hasattr(settings, "embedding_model") and hasattr(
-                        settings, "embedding_dimensions"
-                    ):
-                        adapter = OllamaDocumentEmbedder(
-                            settings.ollama_host,
-                            settings.embedding_model,
-                            settings.embedding_dimensions,
-                            settings.embedding_batch_size,
-                        )
-                        indexed += _embed_and_store_sources(
-                            pending_sources,
-                            settings,
-                            ollama_client,
-                            store,
-                            adapter,
-                        )
-                    else:
-                        indexed += _embed_and_store_sources(
-                            pending_sources,
-                            settings,
-                            ollama_client,
-                            store,
-                        )
-                else:
-                    indexed += _embed_and_store_sources(
-                        pending_sources,
-                        settings,
-                        ollama_client,
-                        store,
-                        document_embedder,
-                    )
+                indexed += _embed_and_store_sources(
+                    pending_sources,
+                    settings,
+                    ollama_client,
+                    store,
+                    document_embedder,
+                )
             pending_sources.clear()
             pending_chunk_count = 0
 

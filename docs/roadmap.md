@@ -32,6 +32,42 @@ The following MVP and review work is implemented:
 - feature-gated evidence-gap second-hop retrieval, disabled by default;
 - separate evaluation commands for chat contextualization and second-hop retrieval.
 
+The following extraction-stage work is implemented (plan 14, milestones 11.1 to
+11.4):
+
+- a `extract` CLI subcommand and an `ingest --full` chain that runs extraction
+  before indexing;
+- a reviewable Markdown buffer with one subdirectory per extraction backend
+  (`data/markdown/docling/`, `data/markdown/pymupdf/`), selected by
+  `RAG_EXTRACT_BACKEND` (`auto`, `docling`, `pymupdf`);
+- strict backend resolution on the write path, so an explicitly requested
+  backend fails loudly instead of writing a differently shaped buffer;
+- per-document fallback from Docling to the native PyMuPDF path, so one bad
+  file does not switch the backend for the whole corpus;
+- an `extracted_documents` table keyed by `(source, backend)` recording the
+  source and Markdown hashes, the source mtime, the table count, and the
+  extraction duration;
+- incremental extraction: an unchanged source is skipped by its recorded
+  mtime, and an orphaned buffer is purged when its source disappears;
+- Markdown cleanup that normalizes non-breaking spaces, merges tables split
+  across a page boundary, and normalizes line endings;
+- a deterministic per-document profiling agent (`heuristic` by default, `llm`
+  opt-in) that classifies a document as `TABLE_CENTRIC`, `HIERARCHICAL`, or
+  `DENSE_NARRATIVE` and records the profile and its rationale on
+  `indexed_documents`;
+- an upstream quality gate, disabled by default, that quarantines a document
+  as `NEEDS_REVIEW` before it is chunked or embedded;
+- the `extract_ms`, `profile_ms`, and `quality_gate_ms` ingestion telemetry
+  stages.
+
+The following retrieval-evidence work is implemented (plan 15, milestones 8.1
+and 8.2):
+
+- the `quality_score`, `is_active`, and `review_status` governance columns on
+  `indexed_documents`, added additively so existing databases keep opening;
+- the quality gate as a pure, deterministic text analysis with no model call
+  and no network, so it is usable as a CI gate.
+
 The following efficiency work remains:
 
 - incremental ingestion metadata and skipped extraction/embedding for unchanged

@@ -70,8 +70,211 @@ class ChunkStore:
             );
             """
         )
+        self._create_extraction_tables()
         self._validate_or_record_metadata(embedding_dimensions, embedding_model)
         self.create_vector_index()
+
+    def _create_extraction_tables(self) -> None:
+        """Create the extraction bookkeeping tables.
+
+        The primary key is ``(source, backend)`` rather than ``source`` alone.
+        The same source document can be extracted by more than one backend, and
+        the two produce different Markdown, so a single-column key would let
+        one backend's buffer silently overwrite the other's.
+        """
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS extracted_documents (
+                source VARCHAR NOT NULL,
+                backend VARCHAR NOT NULL,
+                md_path VARCHAR NOT NULL,
+                source_sha256 VARCHAR NOT NULL,
+                source_mtime_ns BIGINT NOT NULL,
+                md_sha256 VARCHAR NOT NULL,
+                table_count INTEGER NOT NULL DEFAULT 0,
+                extraction_ms INTEGER NOT NULL DEFAULT 0,
+                extracted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (source, backend)
+            );
+            """
+        )
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS indexed_documents (
+                source VARCHAR PRIMARY KEY,
+                sha256_hash VARCHAR NOT NULL,
+                mtime_ns BIGINT NOT NULL,
+                file_size BIGINT NOT NULL DEFAULT 0,
+                chunk_count INTEGER NOT NULL DEFAULT 0,
+                indexed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                backend VARCHAR,
+                agent_profile VARCHAR,
+                agent_rationale VARCHAR,
+                quality_score DOUBLE DEFAULT 1.0,
+                is_active BOOLEAN DEFAULT TRUE,
+                review_status VARCHAR DEFAULT 'APPROVED'
+            );
+            """
+        )
+        # A database created before these columns existed keeps working: the
+        # additive columns are added in place.
+        for column, ddl in (
+            ("file_size", "BIGINT DEFAULT 0"),
+            ("backend", "VARCHAR"),
+            ("agent_profile", "VARCHAR"),
+            ("agent_rationale", "VARCHAR"),
+            ("quality_score", "DOUBLE DEFAULT 1.0"),
+            ("is_active", "BOOLEAN DEFAULT TRUE"),
+            ("review_status", "VARCHAR DEFAULT 'APPROVED'"),
+        ):
+            self._connection.execute(
+                f"ALTER TABLE indexed_documents ADD COLUMN IF NOT EXISTS {column} {ddl}"
+            )
+
+    def record_extraction(
+        self,
+        source: str,
+        backend: str,
+        md_path: str,
+        source_sha256: str,
+        source_mtime_ns: int,
+        md_sha256: str,
+        table_count: int,
+        extraction_ms: int,
+    ) -> None:
+        """Record one extracted document, replacing any earlier record."""
+        self._connection.execute(
+            """
+            INSERT INTO extracted_documents (
+                source, backend, md_path, source_sha256, source_mtime_ns,
+                md_sha256, table_count, extraction_ms
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (source, backend) DO UPDATE SET
+                md_path = excluded.md_path,
+                source_sha256 = excluded.source_sha256,
+                source_mtime_ns = excluded.source_mtime_ns,
+                md_sha256 = excluded.md_sha256,
+                table_count = excluded.table_count,
+                extraction_ms = excluded.extraction_ms,
+                extracted_at = now();
+            """,
+            [
+                source,
+                backend,
+                md_path,
+                source_sha256,
+                source_mtime_ns,
+                md_sha256,
+                table_count,
+                extraction_ms,
+            ],
+        )
+
+    def get_extraction(self, source: str, backend: str) -> tuple | None:
+        """Return the extraction record for ``source`` and ``backend``."""
+        return self._connection.execute(
+            """
+            SELECT source, backend, md_path, source_sha256, source_mtime_ns,
+                   md_sha256, table_count, extraction_ms
+            FROM extracted_documents
+            WHERE source = ? AND backend = ?
+            """,
+            [source, backend],
+        ).fetchone()
+
+    def delete_extraction(self, source: str, backend: str) -> None:
+        """Remove the extraction record for ``source`` and ``backend``."""
+        self._connection.execute(
+            "DELETE FROM extracted_documents WHERE source = ? AND backend = ?",
+            [source, backend],
+        )
+
+    def list_extractions(self, backend: str | None = None) -> list[tuple]:
+        """Return every extraction record, optionally filtered by backend."""
+        if backend is None:
+            return self._connection.execute(
+                """
+                SELECT source, backend, md_path, source_sha256, source_mtime_ns,
+                       md_sha256, table_count, extraction_ms
+                FROM extracted_documents
+                ORDER BY source, backend
+                """
+            ).fetchall()
+        return self._connection.execute(
+            """
+            SELECT source, backend, md_path, source_sha256, source_mtime_ns,
+                   md_sha256, table_count, extraction_ms
+            FROM extracted_documents
+            WHERE backend = ?
+            ORDER BY source
+            """,
+            [backend],
+        ).fetchall()
+
+    def record_indexed_document(
+        self,
+        source: str,
+        sha256_hash: str,
+        mtime_ns: int,
+        file_size: int,
+        chunk_count: int,
+        backend: str | None = None,
+        agent_profile: str | None = None,
+        agent_rationale: str | None = None,
+        quality_score: float = 1.0,
+        review_status: str = "APPROVED",
+    ) -> None:
+        """Record the indexed state of one document."""
+        self._connection.execute(
+            """
+            INSERT INTO indexed_documents (
+                source, sha256_hash, mtime_ns, file_size, chunk_count, backend,
+                agent_profile, agent_rationale, quality_score, review_status
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (source) DO UPDATE SET
+                sha256_hash = excluded.sha256_hash,
+                mtime_ns = excluded.mtime_ns,
+                file_size = excluded.file_size,
+                chunk_count = excluded.chunk_count,
+                backend = excluded.backend,
+                agent_profile = excluded.agent_profile,
+                agent_rationale = excluded.agent_rationale,
+                quality_score = excluded.quality_score,
+                review_status = excluded.review_status,
+                indexed_at = now();
+            """,
+            [
+                source,
+                sha256_hash,
+                mtime_ns,
+                file_size,
+                chunk_count,
+                backend,
+                agent_profile,
+                agent_rationale,
+                quality_score,
+                review_status,
+            ],
+        )
+
+    def get_indexed_document(self, source: str) -> tuple | None:
+        """Return the indexed-state record for ``source``."""
+        return self._connection.execute(
+            """
+            SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
+                   backend, agent_profile, agent_rationale, quality_score,
+                   review_status, indexed_at
+            FROM indexed_documents
+            WHERE source = ?
+            """,
+            [source],
+        ).fetchone()
+
+    def delete_indexed_document(self, source: str) -> None:
+        """Remove the indexed-state record for ``source``."""
+        self._connection.execute("DELETE FROM indexed_documents WHERE source = ?", [source])
 
     def _validate_or_record_metadata(
         self,

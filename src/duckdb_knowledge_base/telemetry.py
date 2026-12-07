@@ -24,6 +24,9 @@ BYTES_PER_MB = 1024.0 * 1024.0
 #: Ingestion stage names.
 INGESTION_STAGES = (
     "parse_ms",
+    "extract_ms",
+    "quality_gate_ms",
+    "profile_ms",
     "chunk_ms",
     "embed_ms",
     "duckdb_write_ms",
@@ -82,7 +85,17 @@ class RunTelemetry:
 
     @contextlib.contextmanager
     def measure(self, stage: str) -> Generator[None, None, None]:
-        """Time the enclosed block and add its duration to ``stage``."""
+        """Time the enclosed block and add its duration to ``stage``.
+
+        An unknown stage name is a programming error: the vocabulary in
+        :data:`INGESTION_STAGES` and :data:`RETRIEVAL_STAGES` is what makes
+        two runs comparable, so a typo must not silently create a new metric.
+        """
+        if stage not in INGESTION_STAGES and stage not in RETRIEVAL_STAGES:
+            raise ValueError(
+                f"Unknown telemetry stage {stage!r}. Add it to INGESTION_STAGES or "
+                "RETRIEVAL_STAGES in telemetry.py."
+            )
         start = time.perf_counter()
         try:
             yield
@@ -200,6 +213,11 @@ def config_snapshot(settings: Any) -> dict[str, Any]:
             "RAG_MULTI_HOP_ENABLED": bool(getattr(settings, "multi_hop_enabled", False)),
             "RAG_REWRITE_ENABLED": bool(getattr(settings, "rewrite_enabled", False)),
             "RAG_MAX_HOPS": int(getattr(settings, "max_hops", 1)),
+            "RAG_MARKDOWN_BUFFER_ENABLED": bool(
+                getattr(settings, "markdown_buffer_enabled", False)
+            ),
+            "RAG_EXTRACT_BACKEND": getattr(settings, "extract_backend", "auto"),
+            "RAG_AGENT_MODE": getattr(settings, "agent_mode", "heuristic"),
         },
         "reserved_feature_flags": {
             "RAG_GRAPH_ENABLED": False,
