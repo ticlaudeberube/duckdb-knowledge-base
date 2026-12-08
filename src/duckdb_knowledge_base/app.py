@@ -3,6 +3,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from duckdb_knowledge_base.audit import IngestionAudit
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.database import open_database
@@ -47,6 +48,22 @@ def _read_stats(settings: Settings) -> tuple[int, int]:
         ) as store,
     ):
         return store.stats()
+
+
+def _read_audit(settings: Settings) -> tuple[object, list[object], list[tuple]]:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
+        audit = IngestionAudit(store, settings.database_path)
+        return audit.overview(), audit.documents(), audit.extractions()
 
 
 def _index_folder(settings: Settings) -> int:
@@ -266,6 +283,72 @@ def _render_chat(settings: Settings, session_id: str) -> None:
         )
 
 
+def _render_audit(settings: Settings) -> None:
+    st.markdown(
+        """
+        <div class="eyebrow">LOCAL KNOWLEDGE BASE&nbsp;&nbsp; / &nbsp;&nbsp;AUDIT</div>
+        <h1 class="page-title">Embedding quality.</h1>
+        <p class="page-intro">Review extraction, quarantine, chunk, and index health.</p>
+        """,
+        unsafe_allow_html=True,
+    )
+    try:
+        overview, documents, extractions = _read_audit(settings)
+    except Exception as error:
+        LOGGER.exception("Could not read the ingestion audit")
+        st.error(f"Could not open the audit: {error}")
+        return
+
+    columns = st.columns(5)
+    columns[0].metric("Documents", overview.source_count)
+    columns[1].metric("Active", overview.active_count)
+    columns[2].metric("Quarantined", overview.quarantined_count)
+    columns[3].metric("Passages", overview.chunk_count)
+    columns[4].metric("Database", f"{overview.database_file_mb:.2f} MB")
+
+    st.subheader("Document status")
+    if documents:
+        st.dataframe(
+            [
+                {
+                    "Source": document.source,
+                    "Backend": document.backend or "-",
+                    "Profile": document.agent_profile or "-",
+                    "Chunks": document.chunk_count,
+                    "Quality": round(document.quality_score, 3),
+                    "Active": document.is_active,
+                    "Review": document.review_status,
+                    "Ingestion ms": document.ingestion_ms,
+                    "Indexed at": str(document.indexed_at),
+                }
+                for document in documents
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("No indexed documents recorded.")
+
+    st.subheader("Extraction buffers")
+    if extractions:
+        st.dataframe(
+            [
+                {
+                    "Source": row[0],
+                    "Backend": row[1],
+                    "Markdown": row[2],
+                    "Tables": row[6],
+                    "Extraction ms": row[7],
+                }
+                for row in extractions
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+    else:
+        st.caption("No extraction buffers recorded.")
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Document Desk · DuckDB Knowledge Base",
@@ -337,7 +420,11 @@ def main() -> None:
     settings = Settings.from_env()
     session_id = _ensure_active_session(settings)
     _render_sidebar(settings)
-    _render_chat(settings, session_id)
+    chat_tab, audit_tab = st.tabs(["Ask", "Audit & Quality"])
+    with chat_tab:
+        _render_chat(settings, session_id)
+    with audit_tab:
+        _render_audit(settings)
 
 
 if __name__ == "__main__":

@@ -74,6 +74,31 @@ def test_stats_reports_chunks_and_distinct_sources(tmp_path: Path) -> None:
         assert store.stats() == (3, 2)
 
 
+def test_quarantined_document_is_inactive_and_excluded_from_search(tmp_path: Path) -> None:
+    database_path = tmp_path / "quarantine.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("bad.pdf"):
+            store.insert_chunks([("bad.pdf", "Corrupted content", [1.0, 0.0, 0.0])])
+        store.record_indexed_document(
+            source="bad.pdf",
+            sha256_hash="bad",
+            mtime_ns=1,
+            file_size=10,
+            chunk_count=1,
+            quality_score=0.2,
+            review_status="NEEDS_REVIEW",
+        )
+        store.refresh_fts_index()
+
+        document = store.get_indexed_document("bad.pdf")
+        assert document is not None
+        assert document[10] == False
+
+        results = store.search("Corrupted", [1.0, 0.0, 0.0], top_k=1)
+
+    assert results == []
+
+
 def test_reconcile_sources_removes_only_unretained_sources(tmp_path: Path) -> None:
     database_path = tmp_path / "rag.duckdb"
     with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:

@@ -586,9 +586,8 @@ def _record_document_state(
     """Record the indexed state of one document.
 
     A quarantined document still gets a row, with ``NEEDS_REVIEW``, so the
-    future audit view can list it and a later manual edit can be classified.
-    ``is_active`` is intentionally not changed here yet; maintaining it
-    atomically is remaining metadata-lifecycle work.
+    audit view can list it and a later manual edit can be classified.
+    ``record_indexed_document`` sets ``is_active`` from review status.
     """
     if not hasattr(store, "record_indexed_document"):
         return
@@ -619,6 +618,7 @@ def ingest_folder(
     document_extractor: "object | None" = None,
     profiler: DocumentProfiler | None = None,
     telemetry: RunTelemetry | None = None,
+    force: bool = False,
 ) -> int:
     if document_extractor is None:
         document_extractor = RoutedDocumentExtractor(
@@ -628,6 +628,15 @@ def ingest_folder(
     ollama_client = ollama.Client(host=settings.ollama_host)
     files = list(iter_documents(folder))
     failed_count = 0
+    unchanged_count = 0
+    modified_count = 0
+    added_count = 0
+    deleted_count = 0
+    live_sources = {str(filepath.resolve()) for filepath in files}
+    if hasattr(store, "list_indexed_documents"):
+        deleted_count = sum(
+            1 for row in store.list_indexed_documents() if str(row[0]) not in live_sources
+        )
 
     supports_folder_replace = (
         hasattr(store, "replace_folder")
@@ -643,10 +652,22 @@ def ingest_folder(
         active_profiler = profiler if profiler is not None else _resolve_profiler(settings)
         min_score = float(getattr(settings, "quality_gate_min_score", 0.75))
         gate_enabled = bool(getattr(settings, "quality_gate_enabled", False))
+        unchanged_sources: set[str] = set()
 
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
+            if not force and hasattr(store, "get_indexed_document"):
+                existing = store.get_indexed_document(source)
+                if existing is not None:
+                    stat = filepath.stat()
+                    if int(existing[2]) == stat.st_mtime_ns and int(existing[3]) == stat.st_size:
+                        unchanged_sources.add(source)
+                        unchanged_count += 1
+                        continue
+                    modified_count += 1
+                else:
+                    added_count += 1
             try:
                 if use_buffer:
                     with telemetry.measure("parse_ms"):
@@ -722,10 +743,25 @@ def ingest_folder(
             else:
                 empty_sources.add(source)
 
+        if not staged_sources and not empty_sources and deleted_count == 0:
+            telemetry.record_counter("chunk_count", 0)
+            telemetry.record_counter("source_count", 0)
+            telemetry.record_counter("added_count", added_count)
+            telemetry.record_counter("modified_count", modified_count)
+            telemetry.record_counter("unchanged_count", unchanged_count)
+            telemetry.record_counter("deleted_count", 0)
+            LOGGER.info(
+                "No indexing changes; skipped %d unchanged file(s)",
+                unchanged_count,
+            )
+            return 0
+
         texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
-        with telemetry.measure("embed_ms"):
-            embedder = document_embedder or _default_embedder(settings, ollama_client)
-            embeddings = embedder.embed_documents(texts)
+        embeddings: list[list[float]] = []
+        if texts:
+            with telemetry.measure("embed_ms"):
+                embedder = document_embedder or _default_embedder(settings, ollama_client)
+                embeddings = embedder.embed_documents(texts)
 
         if len(embeddings) != len(texts):
             raise RuntimeError(
@@ -751,7 +787,7 @@ def ingest_folder(
             offset += len(chunks)
         replacements.extend((source, []) for source in empty_sources)
 
-        retained_sources = set(staged_sources) | failed_sources
+        retained_sources = set(staged_sources) | failed_sources | unchanged_sources | empty_sources
         store.drop_vector_index()
         try:
             with telemetry.measure("duckdb_write_ms"):
@@ -765,6 +801,10 @@ def ingest_folder(
                     store.create_vector_index()
         telemetry.record_counter("chunk_count", indexed)
         telemetry.record_counter("source_count", len(staged_sources))
+        telemetry.record_counter("added_count", added_count)
+        telemetry.record_counter("modified_count", modified_count)
+        telemetry.record_counter("unchanged_count", unchanged_count)
+        telemetry.record_counter("deleted_count", deleted_count)
         LOGGER.info(
             "Indexed %d chunks from %s; %d files failed extraction",
             indexed,

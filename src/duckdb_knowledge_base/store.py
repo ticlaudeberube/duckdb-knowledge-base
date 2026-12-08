@@ -74,6 +74,11 @@ class ChunkStore:
         self._validate_or_record_metadata(embedding_dimensions, embedding_model)
         self.create_vector_index()
 
+    @property
+    def connection(self) -> duckdb.DuckDBPyConnection:
+        """Expose the shared connection for narrowly scoped read-only audit queries."""
+        return self._connection
+
     def _create_extraction_tables(self) -> None:
         """Create the extraction bookkeeping tables.
 
@@ -110,6 +115,7 @@ class ChunkStore:
                 backend VARCHAR,
                 agent_profile VARCHAR,
                 agent_rationale VARCHAR,
+                ingestion_ms INTEGER NOT NULL DEFAULT 0,
                 quality_score DOUBLE DEFAULT 1.0,
                 is_active BOOLEAN DEFAULT TRUE,
                 review_status VARCHAR DEFAULT 'APPROVED'
@@ -123,6 +129,7 @@ class ChunkStore:
             ("backend", "VARCHAR"),
             ("agent_profile", "VARCHAR"),
             ("agent_rationale", "VARCHAR"),
+            ("ingestion_ms", "INTEGER DEFAULT 0"),
             ("quality_score", "DOUBLE DEFAULT 1.0"),
             ("is_active", "BOOLEAN DEFAULT TRUE"),
             ("review_status", "VARCHAR DEFAULT 'APPROVED'"),
@@ -222,17 +229,20 @@ class ChunkStore:
         backend: str | None = None,
         agent_profile: str | None = None,
         agent_rationale: str | None = None,
+        ingestion_ms: int = 0,
         quality_score: float = 1.0,
         review_status: str = "APPROVED",
     ) -> None:
         """Record the indexed state of one document."""
+        is_active = review_status == "APPROVED"
         self._connection.execute(
             """
             INSERT INTO indexed_documents (
                 source, sha256_hash, mtime_ns, file_size, chunk_count, backend,
-                agent_profile, agent_rationale, quality_score, review_status
+                agent_profile, agent_rationale, ingestion_ms, quality_score,
+                is_active, review_status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (source) DO UPDATE SET
                 sha256_hash = excluded.sha256_hash,
                 mtime_ns = excluded.mtime_ns,
@@ -241,7 +251,9 @@ class ChunkStore:
                 backend = excluded.backend,
                 agent_profile = excluded.agent_profile,
                 agent_rationale = excluded.agent_rationale,
+                ingestion_ms = excluded.ingestion_ms,
                 quality_score = excluded.quality_score,
+                is_active = excluded.is_active,
                 review_status = excluded.review_status,
                 indexed_at = now();
             """,
@@ -254,7 +266,9 @@ class ChunkStore:
                 backend,
                 agent_profile,
                 agent_rationale,
+                ingestion_ms,
                 quality_score,
+                is_active,
                 review_status,
             ],
         )
@@ -264,13 +278,25 @@ class ChunkStore:
         return self._connection.execute(
             """
             SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
-                   backend, agent_profile, agent_rationale, quality_score,
-                   review_status, indexed_at
+                   backend, agent_profile, agent_rationale, ingestion_ms,
+                   quality_score, is_active, review_status, indexed_at
             FROM indexed_documents
             WHERE source = ?
             """,
             [source],
         ).fetchone()
+
+    def list_indexed_documents(self) -> list[tuple]:
+        """Return document-level ingestion and quality state."""
+        return self._connection.execute(
+            """
+            SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
+                   backend, agent_profile, agent_rationale, ingestion_ms,
+                   quality_score, is_active, review_status, indexed_at
+            FROM indexed_documents
+            ORDER BY indexed_at DESC, source
+            """
+        ).fetchall()
 
     def delete_indexed_document(self, source: str) -> None:
         """Remove the indexed-state record for ``source``."""
@@ -364,6 +390,15 @@ class ChunkStore:
     def reconcile_sources(self, retained_sources: set[str]) -> int:
         rows = self._connection.execute("SELECT DISTINCT source FROM chunks").fetchall()
         stale_sources = [str(row[0]) for row in rows if str(row[0]) not in retained_sources]
+        metadata_rows = self._connection.execute("SELECT source FROM indexed_documents").fetchall()
+        stale_sources = list(
+            dict.fromkeys(
+                [
+                    *stale_sources,
+                    *[str(row[0]) for row in metadata_rows if str(row[0]) not in retained_sources],
+                ]
+            )
+        )
         if not stale_sources:
             return 0
         self._connection.execute("BEGIN TRANSACTION;")
@@ -374,6 +409,7 @@ class ChunkStore:
                     "SELECT COUNT(*) FROM chunks WHERE source = ?", [source]
                 ).fetchone()[0]
                 self._connection.execute("DELETE FROM chunks WHERE source = ?", [source])
+                self._connection.execute("DELETE FROM indexed_documents WHERE source = ?", [source])
                 deleted += int(before)
         except BaseException:
             self._connection.execute("ROLLBACK;")
@@ -391,6 +427,10 @@ class ChunkStore:
         rows = self._connection.execute("SELECT DISTINCT source FROM chunks").fetchall()
         stale_sources = [str(row[0]) for row in rows if str(row[0]) not in retained_sources]
         replacement_sources = [source for source, _chunks in replacements]
+        metadata_rows = self._connection.execute("SELECT source FROM indexed_documents").fetchall()
+        stale_metadata_sources = [
+            str(row[0]) for row in metadata_rows if str(row[0]) not in retained_sources
+        ]
 
         self._connection.execute("BEGIN TRANSACTION;")
         try:
@@ -401,6 +441,8 @@ class ChunkStore:
                 ).fetchone()[0]
                 self._connection.execute("DELETE FROM chunks WHERE source = ?", [source])
                 deleted += int(before)
+            for source in stale_metadata_sources:
+                self._connection.execute("DELETE FROM indexed_documents WHERE source = ?", [source])
             indexed = 0
             for source, chunks in replacements:
                 if not chunks:
@@ -444,15 +486,18 @@ class ChunkStore:
             f"""
             WITH vector_candidates AS (
                 SELECT
-                    id,
-                    source,
-                    content,
-                    array_cosine_similarity(embedding, ?::FLOAT[{self._embedding_dimensions}])
+                    c.id,
+                    c.source,
+                    c.content,
+                    array_cosine_similarity(c.embedding, ?::FLOAT[{self._embedding_dimensions}])
                         AS vec_score,
                     NULL::DOUBLE AS kw_score
-                FROM chunks
+                FROM chunks AS c
+                LEFT JOIN indexed_documents AS d
+                  ON d.source = c.source
+                WHERE d.source IS NULL OR d.is_active = TRUE
                 ORDER BY array_cosine_distance(
-                    embedding, ?::FLOAT[{self._embedding_dimensions}]
+                    c.embedding, ?::FLOAT[{self._embedding_dimensions}]
                 )
                 LIMIT ?
             )
@@ -460,11 +505,14 @@ class ChunkStore:
                 SELECT id, source, content, NULL::DOUBLE AS vec_score, kw_score
                 FROM (
                     SELECT
-                        id,
-                        source,
-                        content,
-                        fts_main_chunks.match_bm25(id, ?) AS kw_score
-                    FROM chunks
+                        c.id,
+                        c.source,
+                        c.content,
+                        fts_main_chunks.match_bm25(c.id, ?) AS kw_score
+                    FROM chunks AS c
+                    LEFT JOIN indexed_documents AS d
+                      ON d.source = c.source
+                    WHERE d.source IS NULL OR d.is_active = TRUE
                 )
                 WHERE kw_score > 0
                 ORDER BY kw_score DESC

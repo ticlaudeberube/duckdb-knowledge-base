@@ -103,6 +103,65 @@ def test_embed_and_store_sources_accepts_injected_document_embedder():
     ]
 
 
+def test_ingest_folder_skips_unchanged_document(tmp_path):
+    document = tmp_path / "document.txt"
+    document.write_text("Unchanged content", encoding="utf-8")
+
+    class FakeEmbedder:
+        def __init__(self):
+            self.calls = 0
+
+        def embed_documents(self, texts):
+            self.calls += 1
+            return [[0.1, 0.2] for _ in texts]
+
+    class FailIfExtracted:
+        def extract(self, filepath):
+            raise AssertionError(f"unchanged file was extracted: {filepath}")
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+        markdown_buffer_enabled=False,
+        extract_backend="auto",
+        agent_mode="heuristic",
+        quality_gate_enabled=False,
+        quality_gate_min_score=0.75,
+    )
+    embedder = FakeEmbedder()
+    with ChunkStore(
+        tmp_path / "rag.duckdb",
+        embedding_dimensions=2,
+        memory_limit="1GB",
+        embedding_model="test",
+    ) as store:
+        first = ingestion.ingest_folder(
+            tmp_path,
+            settings,
+            store,
+            document_embedder=embedder,
+            document_extractor=ingestion.NativeDocumentExtractor(),
+        )
+        telemetry = RunTelemetry()
+        second = ingestion.ingest_folder(
+            tmp_path,
+            settings,
+            store,
+            document_embedder=embedder,
+            document_extractor=FailIfExtracted(),
+            telemetry=telemetry,
+        )
+
+    assert first == 1
+    assert second == 0
+    assert embedder.calls == 1
+    assert telemetry.counters["unchanged_count"] == 1
+
+
 def test_ingest_folder_accepts_injected_document_extractor(monkeypatch, tmp_path):
     document = tmp_path / "document.pdf"
     document.touch()

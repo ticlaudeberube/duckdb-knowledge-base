@@ -60,10 +60,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument(
         "--force",
         action="store_true",
-        help=(
-            "With --full, re-extract despite an unchanged mtime; indexing "
-            "already reprocesses every discovered file"
-        ),
+        help="Re-process every discovered file regardless of indexed metadata",
     )
 
     extract_parser = commands.add_parser(
@@ -410,7 +407,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             folder = args.folder or settings.documents_path
             if args.full:
                 _run_extraction(settings, folder, args.force)
-            count = ingest_folder(folder, settings, store)
+            count = ingest_folder(folder, settings, store, force=args.force)
             print(f"Indexed {count} chunks.")
         elif args.command == "extract":
             folder = args.folder or settings.documents_path
