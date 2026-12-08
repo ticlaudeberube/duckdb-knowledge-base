@@ -17,10 +17,6 @@ Establish a deterministic, version-controlled golden evaluation corpus and autom
 tests/
 ├── fixtures/
 │   └── golden_corpus/
-│       ├── 01_architecture_overview.md
-│       ├── 02_ingestion_pipeline.md
-│       ├── 03_retrieval_and_scoring.md
-│       ├── 04_deployment_and_docker.md
 │       └── golden_questions.json
 ├── test_regression_gate.py
 .github/
@@ -141,6 +137,6 @@ jobs:
 ---
 
 ## 7. Implementation Milestones
-1. **Milestone 1:** Author 4–5 realistic Markdown documents in `tests/fixtures/golden_corpus/` and 25 single/multi-hop Q&A cases in `golden_questions.json`.
+1. [x] **Milestone 1:** Replace the synthetic fixture with a local real-corpus manifest for `data/ingestion` and 25 single/multi-hop Q&A cases in `golden_questions.json`.
 2. **Milestone 2:** Add `--retrieval-only` to `evaluate-multi-hop` to output Source Recall@K, Snippet Hit Rate, and MRR without requiring LLM generation.
 3. **Milestone 3:** Generate `golden_baseline.json`, add `tests/test_regression_gate.py`, and enable `.github/workflows/retrieval-regression.yml`.

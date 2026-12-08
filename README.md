@@ -45,10 +45,6 @@ Start the Streamlit interface at <http://localhost:8501>:
 docker compose up --build web
 ```
 
-Upload supported documents in the sidebar, then ask questions in the chat.
-Uploads are saved under `./data/ingestion` and indexed into the same persistent
-database used by the CLI. You can also add files to `./data/ingestion` yourself
-and select **Index documents already in folder**.
 
 ## Use the CLI with Docker
 
@@ -123,6 +119,21 @@ uv run duckdb-knowledge-base ingest
 ```
 
 This scans `data/ingestion`, extracts text from each document, chunks it, embeds the chunks via Ollama, and stores everything in `./data/rag.duckdb`.
+
+### Re-index every document
+
+To rebuild the database and rescan every supported document in one command:
+
+```bash
+uv run python scripts/reindex.py
+```
+
+The script asks for confirmation before rebuilding. An optional folder argument
+limits ingestion to that path:
+
+```bash
+uv run python scripts/reindex.py ./my-documents
+```
 
 ### 4. Two-stage extraction and buffer indexing (optional)
 
@@ -302,6 +313,34 @@ uv run duckdb-knowledge-base benchmark-diff \
 It prints a Markdown delta table for quality, latency, and memory metrics.
 Enable one optional feature at a time and diff each run against the baseline so
 latency and memory shifts stay attributable to a single change.
+
+### Golden retrieval corpus
+
+The repository includes a local golden retrieval corpus under
+`tests/fixtures/golden_corpus/`. This corpus uses the current PDFs in
+`data/ingestion` rather than synthetic project-document replacements.
+
+The manifest contains 25 single-hop/multi-hop questions in
+`golden_questions.json`. Every question defines:
+
+- expected source filenames;
+- required evidence snippets;
+- expected answer terms for existing smoke checks.
+
+The local golden corpus is intended to measure source recall, snippet hit rate, mean
+reciprocal rank, and retrieval latency after changing embeddings, chunking,
+reciprocal-rank fusion, reranking, cache behavior, or GraphRAG. It does not
+guarantee answer correctness: generated-answer terms are lexical smoke checks,
+not unsupported-claim judgments.
+
+The local corpus depends on the current ingestion folder and is therefore a
+real-corpus benchmark, not a portable CI-only fixture. Keep the PDF set and
+questions stable while comparing runs. Live model-generated answers should not
+replace the source/snippet ground truth.
+
+The corpus is grounded in [Architecture and usage documentation](docs/index.md).
+The full design and remaining retrieval-only/CI milestones are documented in
+[Plan 11](docs/plans/11-golden-corpus-and-ci-regression-plan.md).
 
 The same conversation history is available in the Streamlit interface. Sessions
 are stored in the configured DuckDB database and recent complete turn pairs are

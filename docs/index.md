@@ -44,8 +44,9 @@ the file's position in the documentation hierarchy, not the delivery order.
 - [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
   — **planned** gated property-graph indexing and retrieval.
 - [Plan 11: Golden corpus and CI regression gate](./plans/11-golden-corpus-and-ci-regression-plan.md)
-  — **planned** deterministic golden corpus, retrieval-only evaluation, and an
-  automated regression gate.
+  — **partially delivered** local real-corpus benchmark uses the current
+  `data/ingestion` PDFs and 25 grounded questions; portable retrieval-only CI
+  and baseline gate remain pending.
 - [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
   — **partially delivered** (`StructuralBlock` and table-splitting primitives;
   ingestion integration pending).

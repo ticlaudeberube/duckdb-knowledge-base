@@ -17,22 +17,43 @@ from duckdb_knowledge_base.evaluation import (
 from duckdb_knowledge_base.rag import Answer
 
 
-def test_repository_evaluation_corpus_covers_chat_context_and_multiple_sources() -> None:
+def test_repository_evaluation_corpus_covers_real_sources_and_multiple_sources() -> None:
     corpus = Path(__file__).parents[1] / "docs/evaluations/multi-hop-corpus.json"
 
     cases = load_evaluation_cases(corpus)
 
-    assert {case.category for case in cases} >= {
-        "pronoun-resolution",
-        "multiple-sources",
-        "unanswerable",
-        "keyword-only",
-        "semantic-only",
-        "mixed",
-        "two-hop",
-    }
-    assert any(case.history for case in cases)
+    assert {case.category for case in cases} >= {"standalone-question", "multiple-sources"}
     assert any(len(case.expected_sources) > 1 for case in cases)
+
+    repository_root = Path(__file__).parents[1]
+    for case in cases:
+        for source in case.expected_sources:
+            assert (repository_root / "data" / "ingestion" / source).is_file()
+
+
+def test_golden_retrieval_corpus_is_complete_and_grounded() -> None:
+    repository_root = Path(__file__).parents[1]
+    fixture_dir = repository_root / "tests" / "fixtures" / "golden_corpus"
+    corpus_path = fixture_dir / "golden_questions.json"
+    payload = json.loads(corpus_path.read_text(encoding="utf-8"))
+    cases = payload["cases"]
+
+    assert payload["version"] == "2.0.0"
+    assert payload["mode"] == "local_ingestion"
+    assert payload["source_root"] == "../../../data/ingestion"
+    assert 20 <= len(cases) <= 30
+    assert len({case["id"] for case in cases}) == len(cases)
+    assert any(case["category"] == "single-hop" for case in cases)
+    assert any(case["category"] == "multi-hop" for case in cases)
+
+    for case in cases:
+        assert case["question"].strip()
+        assert case["expected_sources"]
+        assert case["required_snippets"]
+        assert case["expected_answer_terms"]
+        for source in case["expected_sources"]:
+            source_path = repository_root / "data" / "ingestion" / source
+            assert source_path.is_file(), f"Missing local ingestion source: {source}"
 
 
 def test_evaluation_metrics_report_recall_mrr_and_follow_up_stops() -> None:

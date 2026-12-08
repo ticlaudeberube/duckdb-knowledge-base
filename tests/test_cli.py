@@ -1,4 +1,6 @@
-from duckdb_knowledge_base.cli import build_parser
+from pathlib import Path
+
+from duckdb_knowledge_base.cli import _resolve_project_input, build_parser
 
 
 def test_chat_parser_supports_session_and_new_flags() -> None:
@@ -66,6 +68,17 @@ def test_benchmark_diff_parser_accepts_two_report_paths(tmp_path) -> None:
     assert args.command == "benchmark-diff"
     assert args.baseline == baseline
     assert args.candidate == candidate
+
+
+def test_project_relative_corpus_resolves_outside_repository_cwd(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    resolved = _resolve_project_input(Path("docs/evaluations/multi-hop-corpus.json"))
+
+    assert resolved.name == "multi-hop-corpus.json"
+    assert resolved.is_file()
 
 
 def test_ingest_parser_accepts_incremental_flags() -> None:

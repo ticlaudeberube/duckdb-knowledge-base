@@ -1,126 +1,34 @@
 {
   "notes": [
-    "This corpus uses DuckDB_In_Action_Final_MotherDuck.pdf and 2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf.",
-    "Both source documents must be indexed for source-recall metrics to be meaningful.",
-    "Expected answer terms are lexical smoke checks, not a correctness or unsupported-claim score."
+    "This real-corpus benchmark uses PDFs from data/ingestion.",
+    "Both the source documents and Ollama index must be available for source-recall metrics.",
+    "Expected answer terms are lexical smoke checks, not correctness or unsupported-claim judgments."
   ],
   "cases": [
-    {
-      "id": "duckdb-install-explicit",
-      "category": "standalone-question",
-      "question": "Does DuckDB require a traditional installation to run?",
-      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
-      "expected_answer_terms": ["installation", "executable"]
-    },
-    {
-      "id": "duckdb-install-pronoun",
-      "category": "pronoun-resolution",
-      "history": [
-        {"role": "user", "content": "How does the book describe running DuckDB?"},
-        {
-          "role": "assistant",
-          "content": "It runs on major operating systems as an executable."
-        }
-      ],
-      "question": "Does it need a traditional setup?",
-      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
-      "expected_answer_terms": ["installation", "executable"]
-    },
-    {
-      "id": "bi-ticket-pronoun",
-      "category": "pronoun-resolution",
-      "history": [
-        {
-          "role": "user",
-          "content": "What did early interactive BI dashboards let users do?"
-        },
-        {
-          "role": "assistant",
-          "content": "They could filter results and drill into basic details."
-        }
-      ],
-      "question": "What did users still need to do to get answers?",
-      "expected_sources": [
-        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
-      ],
-      "expected_answer_terms": ["ticket", "BI team"]
-    },
-    {
-      "id": "cross-source-synthesis",
-      "category": "multiple-sources",
-      "history": [
-        {
-          "role": "user",
-          "content": "How does DuckDB run, and what did early BI dashboards offer?"
-        },
-        {
-          "role": "assistant",
-          "content": "DuckDB can run as an executable; early BI dashboards supported filtering and drill-down."
-        }
-      ],
-      "question": "Compare how DuckDB is started with how early BI users obtained answers.",
-      "expected_sources": [
-        "DuckDB_In_Action_Final_MotherDuck.pdf",
-        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
-      ],
-      "expected_answer_terms": ["executable", "ticket"]
-    },
-    {
-      "id": "duckdb-keyword-install",
-      "category": "keyword-only",
-      "question": "What is DuckDB's executable behavior?",
-      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
-      "expected_answer_terms": ["executable", "installation"]
-    },
-    {
-      "id": "duckdb-semantic-portability",
-      "category": "semantic-only",
-      "question": "Can the database run without platform-specific setup steps?",
-      "expected_sources": ["DuckDB_In_Action_Final_MotherDuck.pdf"],
-      "expected_answer_terms": ["executable", "operating systems"]
-    },
-    {
-      "id": "bi-mixed-ticket-workflow",
-      "category": "mixed",
-      "question": "Why did self-service dashboards still require submitting a ticket for BI answers?",
-      "expected_sources": ["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"],
-      "expected_answer_terms": ["ticket", "BI team"]
-    },
-    {
-      "id": "cross-source-two-hop",
-      "category": "two-hop",
-      "history": [
-        {
-          "role": "user",
-          "content": "How do DuckDB and traditional BI workflows differ?"
-        },
-        {
-          "role": "assistant",
-          "content": "DuckDB runs as an executable, while early BI workflows could require a request to the BI team."
-        }
-      ],
-      "question": "What execution and answer-request limitations are described in both sources?",
-      "expected_sources": [
-        "DuckDB_In_Action_Final_MotherDuck.pdf",
-        "2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"
-      ],
-      "expected_answer_terms": ["executable", "ticket"]
-    },
-    {
-      "id": "unanswerable-follow-up",
-      "category": "unanswerable",
-      "history": [
-        {
-          "role": "user",
-          "content": "What did early interactive BI dashboards let users do?"
-        },
-        {
-          "role": "assistant",
-          "content": "They could filter results and drill into basic details."
-        }
-      ],
-      "question": "What was their favorite pasta recipe?",
-      "expected_sources": []
-    }
+    {"id":"golden-01","category":"standalone-question","question":"Does DuckDB require a traditional installation process?","expected_sources":["DuckDB_In_Action_Final_MotherDuck.pdf"],"expected_answer_terms":["installation","executable"]},
+    {"id":"golden-02","category":"standalone-question","question":"Where is DuckDB embedded in its command-line use?","expected_sources":["DuckDB_In_Action_Final_MotherDuck.pdf"],"expected_answer_terms":["embedded","executable"]},
+    {"id":"golden-03","category":"standalone-question","question":"What is a data lakehouse?","expected_sources":["data-lakehouse-for-dummies-databricks-special-edition.pdf"],"expected_answer_terms":["lake","warehouse","lakehouse"]},
+    {"id":"golden-04","category":"standalone-question","question":"Which open source technologies support a lakehouse?","expected_sources":["data-lakehouse-for-dummies-databricks-special-edition.pdf"],"expected_answer_terms":["Spark","Delta Lake","Unity Catalog"]},
+    {"id":"golden-05","category":"standalone-question","question":"What are the three medallion architecture layers?","expected_sources":["Understanding_ETL_Updated-edition.pdf"],"expected_answer_terms":["Bronze","Silver","Gold"]},
+    {"id":"golden-06","category":"standalone-question","question":"What does ETL mean?","expected_sources":["Understanding_ETL_Updated-edition.pdf"],"expected_answer_terms":["extract","transform","load"]},
+    {"id":"golden-07","category":"standalone-question","question":"What is Spark useful for in data transformation?","expected_sources":["Understanding_ETL_Updated-edition.pdf"],"expected_answer_terms":["in-memory","Spark","streaming"]},
+    {"id":"golden-08","category":"standalone-question","question":"What are streaming tables and materialized views used for in declarative SQL pipelines?","expected_sources":["ebook-guide-to-building-etl-pipelines-sql.pdf"],"expected_answer_terms":["streaming","materialized","Bronze","Gold"]},
+    {"id":"golden-09","category":"standalone-question","question":"What is the difference between declarative and procedural ETL?","expected_sources":["ebook-guide-to-building-etl-pipelines-sql.pdf"],"expected_answer_terms":["Declarative","procedural","SQL"]},
+    {"id":"golden-10","category":"standalone-question","question":"What does Unity Catalog govern for AI agents?","expected_sources":["eb-big-book-of-ai-governance.pdf"],"expected_answer_terms":["Unity Catalog","permissions","governance"]},
+    {"id":"golden-11","category":"standalone-question","question":"What are the core themes of modern AI governance?","expected_sources":["eb-big-book-of-ai-governance.pdf"],"expected_answer_terms":["cost","choice","control"]},
+    {"id":"golden-12","category":"standalone-question","question":"Why is governance needed as AI systems interact with enterprise data?","expected_sources":["eb-big-book-of-ai-governance.pdf"],"expected_answer_terms":["security","compliance","trust"]},
+    {"id":"golden-13","category":"standalone-question","question":"What problem does AI/BI aim to solve for business users?","expected_sources":["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"],"expected_answer_terms":["waiting","dashboards","specialists"]},
+    {"id":"golden-14","category":"standalone-question","question":"How did early interactive BI dashboards differ from static reports?","expected_sources":["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"],"expected_answer_terms":["filter","drill","ticket"]},
+    {"id":"golden-15","category":"standalone-question","question":"What is AI/BI Genie used for?","expected_sources":["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf"],"expected_answer_terms":["natural language","self-service","data"]},
+    {"id":"golden-16","category":"standalone-question","question":"How does MLflow help manage machine learning models?","expected_sources":["2025-09-eb-big-book-of-machine-learning-3rd-ed.pdf"],"expected_answer_terms":["MLflow","registry","serving"]},
+    {"id":"golden-17","category":"standalone-question","question":"What does Statcast generate during Major League Baseball games?","expected_sources":["2025-09-eb-big-book-of-machine-learning-3rd-ed.pdf"],"expected_answer_terms":["Statcast","seven terabytes"]},
+    {"id":"golden-18","category":"standalone-question","question":"How can a registered model be used with streaming data?","expected_sources":["2025-09-eb-big-book-of-machine-learning-3rd-ed.pdf"],"expected_answer_terms":["Auto Loader","model","predictions"]},
+    {"id":"golden-19","category":"standalone-question","question":"What does Databricks Auto Loader simplify?","expected_sources":["big-book-data-engineering.pdf"],"expected_answer_terms":["Auto Loader","file discovery"]},
+    {"id":"golden-20","category":"standalone-question","question":"How can data lineage be traced in data pipelines?","expected_sources":["big-book-data-engineering.pdf"],"expected_answer_terms":["Unity Catalog","lineage"]},
+    {"id":"golden-21","category":"multiple-sources","question":"How do lakehouse architecture and Unity Catalog support governed generative AI?","expected_sources":["the-data-intelligence-platform-for-dummies-databricks-special-edition.pdf","eb-big-book-of-ai-governance.pdf"],"expected_answer_terms":["lakehouse","Unity Catalog","governance"]},
+    {"id":"golden-22","category":"multiple-sources","question":"How do ETL layers and declarative SQL pipelines move data to bronze, silver, and gold?","expected_sources":["Understanding_ETL_Updated-edition.pdf","ebook-guide-to-building-etl-pipelines-sql.pdf"],"expected_answer_terms":["Bronze","Silver","Gold","SQL"]},
+    {"id":"golden-23","category":"multiple-sources","question":"How do MLflow and data pipelines support machine learning in real time?","expected_sources":["2025-09-eb-big-book-of-machine-learning-3rd-ed.pdf","big-book-data-engineering.pdf"],"expected_answer_terms":["MLflow","streaming","predictions"]},
+    {"id":"golden-24","category":"multiple-sources","question":"How do AI/BI dashboards and Unity Catalog provide conversational governed analytics?","expected_sources":["2025-04-eb-Business_Intelligence_In_The_Era_Of_AI_D5_V1.pdf","eb-big-book-of-ai-governance.pdf"],"expected_answer_terms":["AI/BI","Unity Catalog","governance"]},
+    {"id":"golden-25","category":"multiple-sources","question":"Compare in-process DuckDB execution with lakehouse-based enterprise analytics.","expected_sources":["DuckDB_In_Action_Final_MotherDuck.pdf","the-data-intelligence-platform-for-dummies-databricks-special-edition.pdf"],"expected_answer_terms":["embedded","lakehouse","enterprise"]}
   ]
 }

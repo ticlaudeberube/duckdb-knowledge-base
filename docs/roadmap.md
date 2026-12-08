@@ -120,8 +120,10 @@ the documentation hierarchy, not the delivery order.
 6. Add streaming, audit, and diagnostics: plan 04 Phase 4, plan 14 §11.6, and
    plan 13.
 7. Add external surfaces and advanced retrieval: plan 09, then plan 10.
-8. Automate regression evidence with plan 11; expand the golden corpus before
-   using it to activate ranking or optional retrieval changes.
+8. Automate retrieval regression evidence with plan 11. The local real-corpus
+   manifest and 25-case question fixture are delivered; retrieval-only CI,
+   baseline capture, and the automated portable gate remain pending before
+   ranking activation.
 
 Plan 15 must remain before plans 06 and 07 in effective delivery order: the
 cache key and rerank comparisons must account for the active source-eligibility

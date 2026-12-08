@@ -166,6 +166,24 @@ def _write_report(report: dict[str, object], output: Path | None) -> None:
     print(f"Wrote evaluation report to {output}")
 
 
+def _project_root() -> Path:
+    """Return the repository root containing the installed source package."""
+    return Path(__file__).resolve().parents[2]
+
+
+def _resolve_project_input(path: Path) -> Path:
+    """Resolve an existing input from cwd first, then from the project root."""
+    if path.is_absolute():
+        return path
+    cwd_path = Path.cwd() / path
+    if cwd_path.exists():
+        return cwd_path
+    project_path = _project_root() / path
+    if project_path.exists():
+        return project_path
+    return path
+
+
 def _run_extraction(settings: Settings, folder: Path, force: bool) -> None:
     """Run the extraction stage and print a summary.
 
@@ -202,7 +220,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
 
     if args.command == "benchmark-diff":
-        print(format_diff_markdown(str(args.baseline), str(args.candidate)))
+        baseline = _resolve_project_input(args.baseline)
+        candidate = _resolve_project_input(args.candidate)
+        print(format_diff_markdown(str(baseline), str(candidate)))
         return
 
     settings = Settings.from_env()
@@ -227,7 +247,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
 
     if args.command in {"evaluate-multi-hop", "evaluate-chat"}:
-        cases = load_evaluation_cases(args.corpus)
+        corpus = _resolve_project_input(args.corpus)
+        cases = load_evaluation_cases(corpus)
 
         def context_limit(case) -> int:
             del case
@@ -419,7 +440,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             return
 
         if args.command == "ingest":
-            folder = args.folder or settings.documents_path
+            folder = (
+                args.folder
+                if args.folder is not None
+                else _resolve_project_input(settings.documents_path)
+            )
             if args.full:
                 _run_extraction(settings, folder, args.force)
             summary = ingest_folder(
@@ -433,7 +458,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             print(f"Indexed {summary} chunks.")
             print(summary.format_status())
         elif args.command == "extract":
-            folder = args.folder or settings.documents_path
+            folder = (
+                args.folder
+                if args.folder is not None
+                else _resolve_project_input(settings.documents_path)
+            )
             _run_extraction(settings, folder, args.force)
         elif args.command == "status":
             documents = store.list_indexed_documents()

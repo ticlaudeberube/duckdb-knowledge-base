@@ -510,6 +510,27 @@ runtime flow, stopping rules, live evaluation, and activation criteria.
 The [multi-hop chat implementation plan](./plans/02-multi-hop-chat-plan.md) contains
 the phased design, evaluation gates, rollout sequence, and risks.
 
+## Golden Retrieval Corpus
+
+The golden corpus is a versioned retrieval evaluation manifest in
+`tests/fixtures/golden_corpus/`. It points to the current PDFs in
+`data/ingestion` instead of relying on synthetic replacement documents.
+
+Each question records expected source files and required evidence snippets.
+Regression metrics include source recall, snippet hit rate, mean reciprocal rank,
+and retrieval latency. These metrics test whether retrieval changes preserve
+grounding and ranking.
+
+The corpus does not measure unsupported-claim correctness. Generated-answer terms
+are smoke checks only. Because source files live in `data/ingestion`, this real
+corpus benchmark is local and mutable: changing or replacing PDFs changes the
+baseline. Runtime database state is not copied into the fixture. This mode is
+appropriate for data-backed A/B benchmarking, but portable CI requires a stable
+fixture set separately.
+
+See [Plan 11](./plans/11-golden-corpus-and-ci-regression-plan.md) for retrieval-only
+CI and automated baseline-gate design.
+
 ## Streamlit Application Architecture
 
 `app.py` is a thin interface over the existing ingestion and RAG modules:
