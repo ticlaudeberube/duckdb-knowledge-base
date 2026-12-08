@@ -489,38 +489,56 @@ class ChunkStore:
 
         rows = self._connection.execute(
             f"""
-            WITH vector_candidates AS (
+            WITH vector_scored AS (
                 SELECT
                     c.id,
                     c.source,
                     c.content,
                     array_cosine_similarity(c.embedding, ?::FLOAT[{self._embedding_dimensions}])
                         AS vec_score,
-                    NULL::DOUBLE AS kw_score
+                    array_cosine_distance(c.embedding, ?::FLOAT[{self._embedding_dimensions}])
+                        AS vec_distance
                 FROM chunks AS c
                 LEFT JOIN indexed_documents AS d
                   ON d.source = c.source
                 WHERE d.source IS NULL OR d.is_active = TRUE
-                ORDER BY array_cosine_distance(
-                    c.embedding, ?::FLOAT[{self._embedding_dimensions}]
-                )
+            ),
+            vector_candidates AS (
+                SELECT
+                    id,
+                    source,
+                    content,
+                    vec_score,
+                    NULL::DOUBLE AS kw_score,
+                    ROW_NUMBER() OVER (
+                        ORDER BY vec_distance ASC
+                    ) AS vec_rank,
+                    NULL::BIGINT AS kw_rank
+                FROM vector_scored
                 LIMIT ?
-            )
-            , keyword_candidates AS (
-                SELECT id, source, content, NULL::DOUBLE AS vec_score, kw_score
-                FROM (
-                    SELECT
-                        c.id,
-                        c.source,
-                        c.content,
-                        fts_main_chunks.match_bm25(c.id, ?) AS kw_score
-                    FROM chunks AS c
-                    LEFT JOIN indexed_documents AS d
-                      ON d.source = c.source
-                    WHERE d.source IS NULL OR d.is_active = TRUE
-                )
+            ),
+            keyword_scored AS (
+                SELECT
+                    c.id,
+                    c.source,
+                    c.content,
+                    fts_main_chunks.match_bm25(c.id, ?) AS kw_score
+                FROM chunks AS c
+                LEFT JOIN indexed_documents AS d
+                  ON d.source = c.source
+                WHERE d.source IS NULL OR d.is_active = TRUE
+            ),
+            keyword_candidates AS (
+                SELECT
+                    id,
+                    source,
+                    content,
+                    NULL::DOUBLE AS vec_score,
+                    kw_score,
+                    NULL::BIGINT AS vec_rank,
+                    ROW_NUMBER() OVER (ORDER BY kw_score DESC) AS kw_rank
+                FROM keyword_scored
                 WHERE kw_score > 0
-                ORDER BY kw_score DESC
                 LIMIT ?
             ),
             candidates AS (
@@ -534,7 +552,9 @@ class ChunkStore:
                     source,
                     content,
                     MAX(vec_score) AS vec_score,
-                    MAX(kw_score) AS kw_score
+                    MAX(kw_score) AS kw_score,
+                    MAX(vec_rank) AS vec_rank,
+                    MAX(kw_rank) AS kw_rank
                 FROM candidates
                 GROUP BY id, source, content
             )
@@ -542,8 +562,8 @@ class ChunkStore:
                 id,
                 source,
                 content,
-                ((COALESCE(vec_score, -1) + 1) / 2) * 0.7
-                    + (COALESCE(kw_score, 0) / (COALESCE(kw_score, 0) + 1)) * 0.3 AS score
+                COALESCE(1.0 / (60.0 + vec_rank), 0.0)
+                    + COALESCE(1.0 / (60.0 + kw_rank), 0.0) AS score
             FROM deduplicated
             ORDER BY score DESC
             LIMIT ?;

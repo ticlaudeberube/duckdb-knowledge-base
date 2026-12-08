@@ -65,7 +65,7 @@
 ## Phase 3: Reciprocal Rank Fusion (RRF) & Context Token Budgeting
 **Goal:** Replace ad hoc hybrid score normalization with deterministic RRF and enforce measured context limits.
 
-- [ ] **3.1 Deterministic Hybrid Fusion (`duck-db-rag-storage`)**
+- [x] **3.1 Deterministic Hybrid Fusion (`duck-db-rag-storage`)**
   - Replace the weighted normalized score in `ChunkStore.search_with_ids()` with RRF: `score = 1 / (60 + rank_vec) + 1 / (60 + rank_bm25)`.
   - The current query computes `((COALESCE(vec_score, -1) + 1) / 2) * 0.7 + (COALESCE(kw_score, 0) / (COALESCE(kw_score, 0) + 1)) * 0.3`, where the vector branch is limited to `top_k * RAG_RETRIEVAL_CANDIDATE_MULTIPLIER` candidates and the keyword branch filters `kw_score > 0`.
   - Preserve results found by only one retrieval path and assign the missing rank a zero contribution.

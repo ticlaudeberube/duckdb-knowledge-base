@@ -12,7 +12,7 @@ import pymupdf
 from duckdb_knowledge_base.agent_profiler import DocumentProfiler, HeuristicProfiler
 from duckdb_knowledge_base.chunking import chunk_text
 from duckdb_knowledge_base.config import Settings
-from duckdb_knowledge_base.embeddings import format_embedding_input
+from duckdb_knowledge_base.embeddings import format_embedding_input, validate_embedding_vector
 from duckdb_knowledge_base.extraction import (
     ExtractionBackend,
     buffer_directory,
@@ -91,6 +91,8 @@ class OllamaDocumentEmbedder:
         self._client = client if client is not None else ollama.Client(host=host)
         self._model = model
         self._dimensions = dimensions
+        if batch_size < 1:
+            raise ValueError("embedding batch_size must be positive")
         self._batch_size = batch_size
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -99,21 +101,30 @@ class OllamaDocumentEmbedder:
         embeddings: list[list[float]] = []
         for start in range(0, len(texts), self._batch_size):
             batch = texts[start : start + self._batch_size]
-            response = self._client.embed(
-                model=self._model,
-                input=[format_embedding_input(text, self._model, "document") for text in batch],
-            )
-            batch_embeddings = response.embeddings
+            try:
+                response = self._client.embed(
+                    model=self._model,
+                    input=[format_embedding_input(text, self._model, "document") for text in batch],
+                )
+            except (ollama.RequestError, ollama.ResponseError) as error:
+                raise RuntimeError(
+                    f"Could not embed documents with Ollama model {self._model!r}: {error}"
+                ) from error
+            batch_embeddings = getattr(response, "embeddings", None)
+            if not isinstance(batch_embeddings, (list, tuple)):
+                raise TypeError(f"Ollama model {self._model!r} returned no valid embeddings field")
             if len(batch_embeddings) != len(batch):
                 raise RuntimeError(
                     f"Ollama returned {len(batch_embeddings)} embeddings for {len(batch)} chunks"
                 )
-            if any(len(embedding) != self._dimensions for embedding in batch_embeddings):
-                raise ValueError(
-                    f"Embedding model {self._model!r} did not return "
-                    f"{self._dimensions}-dimensional vectors"
+            embeddings.extend(
+                validate_embedding_vector(
+                    embedding,
+                    model=self._model,
+                    dimensions=self._dimensions,
                 )
-            embeddings.extend(batch_embeddings)
+                for embedding in batch_embeddings
+            )
         return embeddings
 
 

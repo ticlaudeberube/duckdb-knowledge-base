@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import ollama
 
-from duckdb_knowledge_base.embeddings import format_embedding_input
+from duckdb_knowledge_base.embeddings import format_embedding_input, validate_embedding_vector
 from duckdb_knowledge_base.protocols import ChatHistoryMessage
 
 logger = logging.getLogger(__name__)
@@ -145,8 +145,14 @@ class OllamaQueryRewriter:
 
 
 class OllamaQueryEmbedder:
-    def __init__(self, host: str, model: str, dimensions: int) -> None:
-        self._client = ollama.Client(host=host)
+    def __init__(
+        self,
+        host: str,
+        model: str,
+        dimensions: int,
+        client: ollama.Client | None = None,
+    ) -> None:
+        self._client = client if client is not None else ollama.Client(host=host)
         self._model = model
         self._dimensions = dimensions
 
@@ -160,15 +166,14 @@ class OllamaQueryEmbedder:
             raise RuntimeError(
                 f"Could not embed the query with Ollama model {self._model!r}: {error}"
             ) from error
-        if not response.embeddings:
+        batch_embeddings = getattr(response, "embeddings", None)
+        if not isinstance(batch_embeddings, (list, tuple)) or len(batch_embeddings) != 1:
             raise RuntimeError(f"Ollama model {self._model!r} returned no query embedding")
-        embedding = response.embeddings[0]
-        if len(embedding) != self._dimensions:
-            raise ValueError(
-                f"Embedding model {self._model!r} returned a vector with "
-                f"{len(embedding)} dimensions; expected {self._dimensions}"
-            )
-        return embedding
+        return validate_embedding_vector(
+            batch_embeddings[0],
+            model=self._model,
+            dimensions=self._dimensions,
+        )
 
 
 class OllamaAnswerGenerator:

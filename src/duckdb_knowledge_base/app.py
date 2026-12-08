@@ -429,7 +429,6 @@ def main() -> None:
             background: var(--forest);
             border-right: 1px solid rgba(255,255,255,.09);
         }
-        [data-testid="stSidebar"] * { color: #edf1e8; }
         [data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #b3c2b9; }
         [data-testid="stSidebar"] [data-testid="stMetricValue"] { color: var(--leaf); }
         [data-testid="stSidebar"] [data-testid="stMetricLabel"] { color: #b3c2b9; }

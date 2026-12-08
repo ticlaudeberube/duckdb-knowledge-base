@@ -25,6 +25,24 @@ def test_hybrid_search_returns_vector_and_keyword_matches(tmp_path: Path) -> Non
     }
 
 
+def test_rrf_scores_chunks_from_both_candidate_lists(tmp_path: Path) -> None:
+    database_path = tmp_path / "rrf.duckdb"
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("both.pdf"):
+            store.insert_chunks([("both.pdf", "A rare keyword: quokka passage", [1.0, 0.0, 0.0])])
+        store.refresh_fts_index()
+
+        results = store.search_with_ids(
+            "quokka",
+            [1.0, 0.0, 0.0],
+            top_k=1,
+        )
+
+    assert len(results) == 1
+    assert results[0].source == "both.pdf"
+    assert results[0].score > 0
+
+
 def test_source_replacement_rolls_back_on_error(tmp_path: Path) -> None:
     database_path = tmp_path / "rag.duckdb"
     with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:

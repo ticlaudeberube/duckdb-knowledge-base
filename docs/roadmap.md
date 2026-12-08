@@ -77,7 +77,7 @@ The following current boundaries must not be represented as completed behavior:
   skipped extraction/embedding, atomic metadata updates, and deletion sync;
 - embedding adapter tests for empty input, exact/overflow batch boundaries, and
   malformed provider results;
-- deterministic reciprocal-rank fusion and a data-backed relevance threshold;
+- deterministic reciprocal-rank fusion is implemented; a data-backed relevance threshold remains pending;
 - source-eligibility metadata filtering and trustworthy `is_active` lifecycle
   support;
 - answer streaming and Streamlit incremental rendering;
@@ -100,7 +100,7 @@ the documentation hierarchy, not the delivery order.
 
 | Plan | Delivered | Still pending |
 | :--- | :--- | :--- |
-| [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter, incremental unchanged-source fast path | Adapter boundary tests, RRF, streaming, diagnostics |
+| [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter, incremental unchanged-source fast path, embedding boundary validation, deterministic RRF | Relevance threshold, streaming, diagnostics |
 | [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | Classification, hash/mtime skipping, force/verify-hashes/keep-missing, deletion sync, `status` summary | Atomic metadata with each folder transaction and benchmark evidence |
 | [12](./plans/12-structure-aware-chunker-plan.md) — structure-aware chunker | `StructuralBlock`, heading/table helpers, and table splitting | Strategy setting, ingestion integration, metadata columns, measured rollout |
 | [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry, OCR/vision routing, Audit & Quality tab with chunk/extraction metrics | `ingestion_ms`, strategy metadata, chunker integration, benchmarks |
