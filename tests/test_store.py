@@ -7,6 +7,33 @@ from duckdb_knowledge_base.store import (
 )
 
 
+def test_evaluation_runs_persist_and_list(tmp_path: Path) -> None:
+    database_path = tmp_path / "evaluation-runs.duckdb"
+    report = {
+        "command": "evaluate-multi-hop",
+        "single_recall_at_k": 0.9,
+        "single_mrr": 0.8,
+        "single_answer_term_rate": 0.7,
+        "single_average_latency_seconds": 12.5,
+        "summary": {
+            "p50_retrieval_ms": 100.0,
+            "p95_retrieval_ms": 200.0,
+            "peak_duckdb_mb": 20.0,
+            "db_file_mb": 30.0,
+        },
+        "config": {"embedding_model": "nomic-test"},
+    }
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        run_id = store.record_evaluation_run(report, "docs/evaluations/test.json")
+        runs = store.list_evaluation_runs()
+
+    assert run_id > 0
+    assert len(runs) == 1
+    assert runs[0][1] == "evaluate-multi-hop"
+    assert runs[0][4] == 0.9
+    assert runs[0][5] == 0.8
+
+
 def test_replace_folder_updates_chunks_and_metadata_atomically(tmp_path: Path) -> None:
     database_path = tmp_path / "atomic.duckdb"
     source = str((tmp_path / "document.txt").resolve())

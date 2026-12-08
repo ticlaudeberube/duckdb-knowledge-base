@@ -1,38 +1,17 @@
 import logging
-from pathlib import Path
 
+import pandas as pd
 import streamlit as st
 
 from duckdb_knowledge_base.audit import IngestionAudit
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.database import open_database
-from duckdb_knowledge_base.ingestion import SUPPORTED_EXTENSIONS, ingest_folder
+from duckdb_knowledge_base.ingestion import ingest_folder
 from duckdb_knowledge_base.rag import Answer, ask_chat
 from duckdb_knowledge_base.store import ChunkStore
 
 LOGGER = logging.getLogger(__name__)
-UPLOAD_TYPES = [extension.lstrip(".") for extension in sorted(SUPPORTED_EXTENSIONS)]
-
-
-def save_uploads(folder: Path, uploads: list[tuple[str, bytes]]) -> list[Path]:
-    saved_uploads: list[tuple[Path, bytes]] = []
-    for uploaded_name, content in uploads:
-        filename = Path(uploaded_name.replace("\\", "/")).name
-        path = folder / filename
-        if (
-            filename != uploaded_name
-            or "\\" in uploaded_name
-            or not filename
-            or path.suffix.lower() not in SUPPORTED_EXTENSIONS
-        ):
-            raise ValueError(f"Unsupported document filename: {uploaded_name}")
-        saved_uploads.append((path, content))
-
-    folder.mkdir(parents=True, exist_ok=True)
-    for path, content in saved_uploads:
-        path.write_bytes(content)
-    return [path for path, _content in saved_uploads]
 
 
 def _read_stats(settings: Settings) -> tuple[int, int]:
@@ -50,7 +29,9 @@ def _read_stats(settings: Settings) -> tuple[int, int]:
         return store.stats()
 
 
-def _read_audit(settings: Settings) -> tuple[object, list[object], list[tuple]]:
+def _read_audit(
+    settings: Settings,
+) -> tuple[object, list[object], list[tuple], list[object]]:
     with (
         open_database(settings) as connection,
         ChunkStore(
@@ -63,7 +44,12 @@ def _read_audit(settings: Settings) -> tuple[object, list[object], list[tuple]]:
         ) as store,
     ):
         audit = IngestionAudit(store, settings.database_path)
-        return audit.overview(), audit.documents(), audit.extractions()
+        return (
+            audit.overview(),
+            audit.documents(),
+            audit.extractions(),
+            audit.evaluation_runs(),
+        )
 
 
 def _index_folder(settings: Settings) -> int:
@@ -194,57 +180,18 @@ def _render_sidebar(settings: Settings) -> None:
         left.metric("Documents", source_count)
         right.metric("Passages", chunk_count)
 
-    with st.sidebar.form("upload_documents", clear_on_submit=True):
-        uploads = st.file_uploader(
-            "Add documents",
-            type=UPLOAD_TYPES,
-            accept_multiple_files=True,
-            help="Supported: PDF, DOCX, Markdown, text, PNG, and JPG.",
-        )
-        submit_uploads = st.form_submit_button(
-            "Save & index",
-            type="primary",
-            use_container_width=True,
-            disabled=not uploads,
-        )
-
-    st.sidebar.caption(
-        "Uploaded files are saved in your documents folder. Same-name files are replaced."
-    )
-    if submit_uploads and uploads:
+    if st.sidebar.button("Reset chat", width="stretch"):
         try:
-            saved = save_uploads(
-                settings.documents_path,
-                [(upload.name, upload.getvalue()) for upload in uploads],
-            )
-            st.sidebar.success(f"Saved {len(saved)} file(s).")
-            with st.spinner("Reading documents and rebuilding the index…"):
-                indexed = _index_folder(settings)
-            st.sidebar.success(f"Index ready · {indexed:,} passages processed.")
-            st.rerun()
-        except Exception as error:
-            LOGGER.exception("Could not save and index uploaded documents")
-            st.sidebar.error(f"Indexing failed: {error}")
-
-    if st.sidebar.button("Index documents already in folder", use_container_width=True):
-        try:
-            with st.spinner("Reading documents and rebuilding the index…"):
-                indexed = _index_folder(settings)
-            st.sidebar.success(f"Index ready · {indexed:,} passages processed.")
-            st.rerun()
-        except Exception as error:
-            LOGGER.exception("Could not index documents folder")
-            st.sidebar.error(f"Indexing failed: {error}")
-
-    if st.sidebar.button("New chat", use_container_width=True):
-        try:
+            session_id = st.session_state.get("active_session_id")
             with ConversationStore(settings.database_path) as conversations:
-                session = conversations.create_session()
-            st.session_state["active_session_id"] = session.id
+                if session_id:
+                    conversations.reset_session(session_id)
+            st.session_state["chat_notice"] = "Chat reset"
+            st.session_state.pop("chat_input", None)
             st.rerun()
         except Exception as error:
-            LOGGER.exception("Could not create chat session")
-            st.sidebar.error(f"Could not create chat session: {error}")
+            LOGGER.exception("Could not reset chat")
+            st.sidebar.error(f"Could not reset chat: {error}")
 
     st.sidebar.divider()
     st.sidebar.caption(f"Embedding · `{settings.embedding_model}`")
@@ -252,6 +199,8 @@ def _render_sidebar(settings: Settings) -> None:
 
 
 def _render_chat(settings: Settings, session_id: str) -> None:
+    if st.session_state.pop("chat_notice", None):
+        st.success("Chat reset")
     st.markdown(
         """
         <div class="eyebrow">LOCAL KNOWLEDGE BASE&nbsp;&nbsp; / &nbsp;&nbsp;ASK</div>
@@ -313,7 +262,7 @@ def _render_audit(settings: Settings) -> None:
         unsafe_allow_html=True,
     )
     try:
-        overview, documents, extractions = _read_audit(settings)
+        overview, documents, extractions, evaluation_runs = _read_audit(settings)
     except Exception as error:
         LOGGER.exception("Could not read the ingestion audit")
         st.error(f"Could not open the audit: {error}")
@@ -333,6 +282,114 @@ def _render_audit(settings: Settings) -> None:
     chunk_columns[3].metric("Duplicate passages", overview.duplicate_chunk_count)
     chunk_columns[4].metric("Short passages", overview.short_chunk_count)
 
+    if evaluation_runs:
+        latest = evaluation_runs[0]
+        st.subheader("Evaluation quality")
+        evaluation_columns = st.columns(5)
+        evaluation_columns[0].metric(
+            "Recall@K",
+            f"{latest.recall_at_k:.3f}",
+        )
+        evaluation_columns[1].metric(
+            "MRR",
+            f"{latest.reciprocal_rank:.3f}",
+        )
+        evaluation_columns[2].metric(
+            "Answer terms",
+            f"{latest.answer_term_rate:.3f}",
+        )
+        evaluation_columns[3].metric(
+            "Avg latency",
+            f"{latest.average_latency_seconds:.2f}s",
+        )
+        evaluation_columns[4].metric(
+            "Retrieval p50",
+            f"{latest.p50_retrieval_ms:.0f} ms",
+        )
+
+        history = list(reversed(evaluation_runs))
+        quality_df = pd.DataFrame(
+            [
+                {
+                    "Run": run.run_type if run.run_id < 0 else f"Run {run.run_id}",
+                    "Recall@K": run.recall_at_k,
+                    "MRR": run.reciprocal_rank,
+                    "Answer terms": run.answer_term_rate,
+                }
+                for run in history
+            ]
+        )
+        latency_df = pd.DataFrame(
+            [
+                {
+                    "Run": run.run_type if run.run_id < 0 else f"Run {run.run_id}",
+                    "Retrieval p50": run.p50_retrieval_ms,
+                    "Retrieval p95": run.p95_retrieval_ms,
+                }
+                for run in history
+            ]
+        )
+
+        chart_columns = st.columns(2)
+        with chart_columns[0], st.container(border=True):
+            st.subheader("Quality trend")
+            st.echarts_chart(
+                {
+                    "legend": {},
+                    "tooltip": {"trigger": "axis"},
+                    "dataset": {"source": quality_df},
+                    "xAxis": {"type": "category"},
+                    "yAxis": {"type": "value", "min": 0, "max": 1},
+                    "series": [
+                        {"type": "line", "encode": {"x": "Run", "y": "Recall@K"}},
+                        {"type": "line", "encode": {"x": "Run", "y": "MRR"}},
+                        {"type": "line", "encode": {"x": "Run", "y": "Answer terms"}},
+                    ],
+                },
+                alt="Evaluation recall, reciprocal rank, and answer-term rate over recent runs",
+            )
+        with chart_columns[1], st.container(border=True):
+            st.subheader("Retrieval latency trend")
+            st.echarts_chart(
+                {
+                    "legend": {},
+                    "tooltip": {"trigger": "axis", "valueFormatter": "ms"},
+                    "dataset": {"source": latency_df},
+                    "xAxis": {"type": "category"},
+                    "yAxis": {"type": "value"},
+                    "series": [
+                        {"type": "line", "encode": {"x": "Run", "y": "Retrieval p50"}},
+                        {"type": "line", "encode": {"x": "Run", "y": "Retrieval p95"}},
+                    ],
+                },
+                alt="Retrieval p50 and p95 latency over recent evaluation runs",
+            )
+
+        st.subheader("Evaluation runs")
+        st.dataframe(
+            [
+                {
+                    "Run": run.run_type if run.run_id < 0 else run.run_id,
+                    "Corpus": run.corpus_path or "-",
+                    "Recall@K": round(run.recall_at_k, 4),
+                    "MRR": round(run.reciprocal_rank, 4),
+                    "Answer terms": round(run.answer_term_rate, 4),
+                    "Avg latency": round(run.average_latency_seconds, 2),
+                    "Retrieval p50 ms": round(run.p50_retrieval_ms, 2),
+                    "Database MB": round(run.db_file_mb, 2),
+                }
+                for run in evaluation_runs
+            ],
+            hide_index=True,
+            alt="Recent evaluation runs and retrieval quality metrics",
+        )
+    else:
+        st.info(
+            "No evaluation runs are stored yet. Run evaluate-multi-hop or evaluate-chat "
+            "to create dashboard metrics.",
+            title="No evaluation history",
+        )
+
     st.subheader("Document status")
     if documents:
         st.dataframe(
@@ -351,7 +408,7 @@ def _render_audit(settings: Settings) -> None:
                 }
                 for document in documents
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:
@@ -372,10 +429,10 @@ def _render_audit(settings: Settings) -> None:
                 }
                 for document in quarantined_documents
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
-        if st.button("Re-ingest after manual edit", use_container_width=True):
+        if st.button("Re-ingest after manual edit", width="stretch"):
             try:
                 with st.spinner("Re-running quality gate and re-indexing…"):
                     indexed = _reindex_folder(settings)
@@ -400,7 +457,7 @@ def _render_audit(settings: Settings) -> None:
                 }
                 for row in extractions
             ],
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
     else:
@@ -430,6 +487,15 @@ def main() -> None:
             border-right: 1px solid rgba(255,255,255,.09);
         }
         [data-testid="stSidebar"] [data-testid="stCaptionContainer"] { color: #b3c2b9; }
+        [data-testid="stSidebar"] [data-testid="stMarkdownContainer"],
+        [data-testid="stSidebar"] [data-testid="stCaptionContainer"],
+        [data-testid="stSidebar"] button { font-size:16px; }
+        [data-testid="stAppViewContainer"] { font-size:16px; }
+        [data-testid="stDataFrame"],
+        [data-testid="stTable"] { font-size:16px; }
+        [data-baseweb="tab"] { font-size:16px; min-height:48px; width:100%; }
+        [data-baseweb="tab-list"] { width:100%; }
+        [role="tab"] { width:100%; min-height:48px; }
         [data-testid="stSidebar"] [data-testid="stMetricValue"] { color: var(--leaf); }
         [data-testid="stSidebar"] [data-testid="stMetricLabel"] { color: #b3c2b9; }
         [data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {

@@ -6,6 +6,35 @@ import pytest
 from duckdb_knowledge_base.conversation import ChatService, ConversationStore
 
 
+def test_conversation_store_lists_sessions_most_recent_first(tmp_path: Path) -> None:
+    database_path = tmp_path / "sessions.duckdb"
+    with ConversationStore(database_path) as store:
+        first = store.create_session("First")
+        second = store.create_session("Second")
+
+        sessions = store.list_sessions()
+
+    assert [session.id for session in sessions[:2]] == [second.id, first.id]
+
+
+def test_conversation_store_reset_session_removes_messages(tmp_path: Path) -> None:
+    database_path = tmp_path / "reset.duckdb"
+    with ConversationStore(database_path) as store:
+        session = store.create_session()
+        store.append_message(session.id, "user", "Question", turn_index=1)
+        store.append_message(
+            session.id,
+            "assistant",
+            "Answer",
+            turn_index=1,
+            source_snapshot=["/docs/source.pdf"],
+        )
+
+        store.reset_session(session.id)
+
+        assert store.load_recent_messages(session.id) == []
+
+
 def test_conversation_store_persists_sessions_and_bounded_history(tmp_path: Path) -> None:
     database_path = tmp_path / "rag.duckdb"
     with ConversationStore(database_path) as store:

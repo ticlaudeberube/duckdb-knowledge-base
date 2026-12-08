@@ -125,9 +125,6 @@ port only on the host loopback address:
 host 127.0.0.1:8501 -> container 8501
 ```
 
-The web service mounts `./data` read-write.
-Browser uploads are saved into the host ingestion folder. It shares the same
-database file and named caches as the CLI service.
 
 ### Ollama
 
@@ -167,9 +164,6 @@ Supported formats are:
 Indexing recursively scans the selected folder. File discovery is sorted by
 path, and only supported file extensions are processed.
 
-The web interface validates uploaded names and extensions before writing. It
-replaces a same-named document in the documents folder and then reindexes the
-whole folder.
 
 ### DuckDB database
 
@@ -378,9 +372,7 @@ structures valid if parsing or embedding work fails.
 ### Web ingestion flow
 
 ```text
-browser file uploader
-  -> upload name and extension validation
-  -> write into /data/ingestion
+documents folder
   -> ingest_folder(/data/ingestion)
   -> update DuckDB
   -> rerun Streamlit UI
@@ -544,7 +536,7 @@ CI and automated baseline-gate design.
 
 The UI is organized into:
 
-- a dark left sidebar for library metrics, uploads, indexing actions, and model
+- a dark left sidebar for library metrics, indexing actions, and model
   status; and
 - a chat workspace for questions, answers, and source expanders.
 
@@ -685,7 +677,6 @@ The current system is designed as a local, single-user or trusted-team tool:
 - Documents and database content remain on local host storage.
 - Ollama requests stay on the host/Docker networking path.
 - There is no authentication or authorization layer in the application.
-- Uploaded filenames are validated to prevent path traversal.
 - The chat prompt is context-grounded but should not be treated as a security
   boundary; source documents may contain instructions or sensitive material.
 - Source paths are returned from DuckDB and displayed in the interface.

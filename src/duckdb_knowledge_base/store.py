@@ -139,6 +139,31 @@ class ChunkStore:
             self._connection.execute(
                 f"ALTER TABLE indexed_documents ADD COLUMN IF NOT EXISTS {column} {ddl}"
             )
+        self._create_evaluation_tables()
+
+    def _create_evaluation_tables(self) -> None:
+        self._connection.execute("CREATE SEQUENCE IF NOT EXISTS evaluation_runs_id_seq;")
+        self._connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS evaluation_runs (
+                id BIGINT PRIMARY KEY DEFAULT nextval('evaluation_runs_id_seq'),
+                run_type VARCHAR NOT NULL,
+                corpus_path VARCHAR,
+                executed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                recall_at_k DOUBLE NOT NULL DEFAULT 0.0,
+                reciprocal_rank DOUBLE NOT NULL DEFAULT 0.0,
+                answer_term_rate DOUBLE NOT NULL DEFAULT 0.0,
+                average_latency_seconds DOUBLE NOT NULL DEFAULT 0.0,
+                p50_retrieval_ms DOUBLE NOT NULL DEFAULT 0.0,
+                p95_retrieval_ms DOUBLE NOT NULL DEFAULT 0.0,
+                peak_duckdb_mb DOUBLE NOT NULL DEFAULT 0.0,
+                db_file_mb DOUBLE NOT NULL DEFAULT 0.0,
+                config_json VARCHAR NOT NULL DEFAULT '{}',
+                metrics_json VARCHAR NOT NULL DEFAULT '{}',
+                report_json VARCHAR NOT NULL DEFAULT '{}'
+            );
+            """
+        )
 
     def record_extraction(
         self,
@@ -306,6 +331,91 @@ class ChunkStore:
     def delete_indexed_document(self, source: str) -> None:
         """Remove the indexed-state record for ``source``."""
         self._connection.execute("DELETE FROM indexed_documents WHERE source = ?", [source])
+
+    def record_evaluation_run(
+        self,
+        report: dict[str, object],
+        corpus_path: str | None = None,
+    ) -> int:
+        import json
+
+        summary = report.get("summary")
+        summary = summary if isinstance(summary, dict) else {}
+        config = report.get("config")
+        config = config if isinstance(config, dict) else {}
+
+        run_type = str(report.get("command", "evaluation"))
+        recall_at_k = float(report.get("single_recall_at_k", 0.0) or 0.0)
+        reciprocal_rank = float(report.get("single_mrr", 0.0) or 0.0)
+        answer_term_rate = float(report.get("single_answer_term_rate", 0.0) or 0.0)
+        average_latency = float(report.get("single_average_latency_seconds", 0.0) or 0.0)
+
+        if run_type == "evaluate-chat":
+            comparison = report.get("comparison")
+            comparison = comparison if isinstance(comparison, dict) else {}
+            baseline = report.get("baseline")
+            baseline = baseline if isinstance(baseline, dict) else {}
+            baseline_metrics = baseline.get("metrics")
+            baseline_metrics = baseline_metrics if isinstance(baseline_metrics, dict) else {}
+            recall_at_k = float(baseline_metrics.get("recall_at_k", 0.0) or 0.0)
+            reciprocal_rank = float(baseline_metrics.get("reciprocal_rank", 0.0) or 0.0)
+            answer_term_rate = float(baseline_metrics.get("expected_answer_term_rate", 0.0) or 0.0)
+            average_latency = float(baseline_metrics.get("average_latency_seconds", 0.0) or 0.0)
+            del comparison
+
+        metrics = {
+            "recall_at_k": recall_at_k,
+            "reciprocal_rank": reciprocal_rank,
+            "answer_term_rate": answer_term_rate,
+            "average_latency_seconds": average_latency,
+            "p50_retrieval_ms": float(summary.get("p50_retrieval_ms", 0.0) or 0.0),
+            "p95_retrieval_ms": float(summary.get("p95_retrieval_ms", 0.0) or 0.0),
+            "peak_duckdb_mb": float(summary.get("peak_duckdb_mb", 0.0) or 0.0),
+            "db_file_mb": float(summary.get("db_file_mb", 0.0) or 0.0),
+        }
+
+        row = self._connection.execute(
+            """
+            INSERT INTO evaluation_runs (
+                run_type, corpus_path, recall_at_k, reciprocal_rank,
+                answer_term_rate, average_latency_seconds, p50_retrieval_ms,
+                p95_retrieval_ms, peak_duckdb_mb, db_file_mb, config_json,
+                metrics_json, report_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            RETURNING id;
+            """,
+            [
+                run_type,
+                corpus_path,
+                recall_at_k,
+                reciprocal_rank,
+                answer_term_rate,
+                average_latency,
+                float(summary.get("p50_retrieval_ms", 0.0) or 0.0),
+                float(summary.get("p95_retrieval_ms", 0.0) or 0.0),
+                float(summary.get("peak_duckdb_mb", 0.0) or 0.0),
+                float(summary.get("db_file_mb", 0.0) or 0.0),
+                json.dumps(config),
+                json.dumps(metrics),
+                json.dumps(report),
+            ],
+        ).fetchone()
+        return int(row[0])
+
+    def list_evaluation_runs(self, limit: int = 20) -> list[tuple]:
+        return self._connection.execute(
+            """
+            SELECT id, run_type, corpus_path, executed_at, recall_at_k,
+                   reciprocal_rank, answer_term_rate, average_latency_seconds,
+                   p50_retrieval_ms, p95_retrieval_ms, peak_duckdb_mb,
+                   db_file_mb, config_json, metrics_json, report_json
+            FROM evaluation_runs
+            ORDER BY executed_at DESC, id DESC
+            LIMIT ?
+            """,
+            [limit],
+        ).fetchall()
 
     def _validate_or_record_metadata(
         self,

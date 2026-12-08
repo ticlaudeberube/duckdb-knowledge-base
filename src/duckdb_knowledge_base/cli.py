@@ -166,6 +166,25 @@ def _write_report(report: dict[str, object], output: Path | None) -> None:
     print(f"Wrote evaluation report to {output}")
 
 
+def _record_evaluation_report(
+    settings: Settings,
+    corpus: Path,
+    report: dict[str, object],
+) -> None:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
+        store.record_evaluation_run(report, str(corpus.resolve()))
+
+
 def _project_root() -> Path:
     """Return the repository root containing the installed source package."""
     return Path(__file__).resolve().parents[2]
@@ -377,6 +396,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 },
             }
             _write_report(report, args.output)
+            _record_evaluation_report(settings, corpus, report)
             return
 
         single_metrics = calculate_metrics(cases, single_runs)
@@ -394,6 +414,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         comparison["single_hop_cases"] = evaluation_case_results(cases, single_runs)
         comparison["two_hop_cases"] = evaluation_case_results(cases, two_hop_runs)
         _write_report(comparison, args.output)
+        _record_evaluation_report(settings, corpus, comparison)
         return
 
     with (

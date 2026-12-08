@@ -1,3 +1,4 @@
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,23 @@ class DocumentAuditRow:
     ingestion_ms: int
     quality_reasons: str
     indexed_at: Any
+
+
+@dataclass(frozen=True)
+class EvaluationRunAuditRow:
+    run_id: int
+    run_type: str
+    corpus_path: str | None
+    executed_at: Any
+    recall_at_k: float
+    reciprocal_rank: float
+    answer_term_rate: float
+    average_latency_seconds: float
+    p50_retrieval_ms: float
+    p95_retrieval_ms: float
+    peak_duckdb_mb: float
+    db_file_mb: float
+    report: dict[str, Any]
 
 
 class IngestionAudit:
@@ -129,3 +147,70 @@ class IngestionAudit:
 
     def extractions(self) -> list[tuple]:
         return self._store.list_extractions()
+
+    def evaluation_runs(self, limit: int = 20) -> list[EvaluationRunAuditRow]:
+        rows = self._store.list_evaluation_runs(limit)
+        runs = [
+            EvaluationRunAuditRow(
+                run_id=int(row[0]),
+                run_type=str(row[1]),
+                corpus_path=str(row[2]) if row[2] is not None else None,
+                executed_at=row[3],
+                recall_at_k=float(row[4]),
+                reciprocal_rank=float(row[5]),
+                answer_term_rate=float(row[6]),
+                average_latency_seconds=float(row[7]),
+                p50_retrieval_ms=float(row[8]),
+                p95_retrieval_ms=float(row[9]),
+                peak_duckdb_mb=float(row[10]),
+                db_file_mb=float(row[11]),
+                report=json.loads(str(row[14])) if row[14] else {},
+            )
+            for row in rows
+        ]
+
+        if runs:
+            return runs
+
+        benchmark_dirs = (
+            Path.cwd() / "benchmarks",
+            self._database_path.parents[1] / "benchmarks",
+        )
+        fallback: list[EvaluationRunAuditRow] = []
+        seen_paths: set[Path] = set()
+        for benchmark_dir in benchmark_dirs:
+            if not benchmark_dir.is_dir():
+                continue
+            for path in sorted(benchmark_dir.glob("*.json")):
+                resolved = path.resolve()
+                if resolved in seen_paths:
+                    continue
+                seen_paths.add(resolved)
+                try:
+                    report = json.loads(path.read_text(encoding="utf-8"))
+                except (json.JSONDecodeError, OSError):
+                    continue
+                summary = report.get("summary")
+                summary = summary if isinstance(summary, dict) else {}
+                recall = float(report.get("single_recall_at_k", 0.0) or 0.0)
+                mrr = float(report.get("single_mrr", 0.0) or 0.0)
+                answer_rate = float(report.get("single_answer_term_rate", 0.0) or 0.0)
+                average_latency = float(report.get("single_average_latency_seconds", 0.0) or 0.0)
+                fallback.append(
+                    EvaluationRunAuditRow(
+                        run_id=-(len(fallback) + 1),
+                        run_type=f"report:{path.name}",
+                        corpus_path=None,
+                        executed_at=None,
+                        recall_at_k=recall,
+                        reciprocal_rank=mrr,
+                        answer_term_rate=answer_rate,
+                        average_latency_seconds=average_latency,
+                        p50_retrieval_ms=float(summary.get("p50_retrieval_ms", 0.0) or 0.0),
+                        p95_retrieval_ms=float(summary.get("p95_retrieval_ms", 0.0) or 0.0),
+                        peak_duckdb_mb=float(summary.get("peak_duckdb_mb", 0.0) or 0.0),
+                        db_file_mb=float(summary.get("db_file_mb", 0.0) or 0.0),
+                        report=report,
+                    )
+                )
+        return fallback

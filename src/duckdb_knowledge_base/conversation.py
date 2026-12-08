@@ -122,6 +122,33 @@ class ConversationStore:
                 return existing
         return self.create_session(title)
 
+    def list_sessions(self, limit: int = 20) -> list[ChatSession]:
+        if limit < 1:
+            raise ValueError("limit must be positive")
+        rows = self._connection.execute(
+            """
+            SELECT id, title, created_at, updated_at
+            FROM chat_sessions
+            ORDER BY updated_at DESC, created_at DESC
+            LIMIT ?
+            """,
+            [limit],
+        ).fetchall()
+        return [ChatSession(str(row[0]), str(row[1]), row[2], row[3]) for row in rows]
+
+    def reset_session(self, session_id: str) -> None:
+        if self.get_session(session_id) is None:
+            raise ValueError(f"Unknown chat session: {session_id}")
+        now = datetime.now(UTC)
+        self._connection.execute(
+            "DELETE FROM chat_messages WHERE session_id = ?",
+            [session_id],
+        )
+        self._connection.execute(
+            "UPDATE chat_sessions SET updated_at = ? WHERE id = ?",
+            [now, session_id],
+        )
+
     def next_turn_index(self, session_id: str) -> int:
         row = self._connection.execute(
             """
