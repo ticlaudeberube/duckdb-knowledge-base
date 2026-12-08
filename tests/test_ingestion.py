@@ -13,6 +13,20 @@ from duckdb_knowledge_base.store import ChunkStore
 from duckdb_knowledge_base.telemetry import RunTelemetry
 
 
+def test_ingestion_summary_format_status() -> None:
+    summary = ingestion.IngestionSummary(
+        5,
+        added=2,
+        updated=1,
+        skipped=3,
+        deleted=1,
+        failed=0,
+    )
+
+    assert summary == 5
+    assert summary.format_status() == "Added: 2 | Updated: 1 | Skipped: 3 | Deleted: 1"
+
+
 def test_embed_and_store_sources_batches_chunks_across_files():
     class FakeClient:
         def __init__(self):

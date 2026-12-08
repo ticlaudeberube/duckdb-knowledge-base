@@ -4,6 +4,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import ollama
 import pymupdf
@@ -40,6 +41,34 @@ SUPPORTED_EXTENSIONS = {
 #: Extensions whose content is produced by a PDF/image extraction backend.
 #: These are the documents that benefit from the reviewable Markdown buffer.
 BUFFERABLE_EXTENSIONS = {".pdf", ".png", ".jpg"}
+
+
+class IngestionSummary(int):
+    """Integer-compatible ingestion result with source classification counts."""
+
+    def __new__(
+        cls,
+        chunk_count: int = 0,
+        *,
+        added: int = 0,
+        updated: int = 0,
+        skipped: int = 0,
+        deleted: int = 0,
+        failed: int = 0,
+    ) -> Self:
+        instance = super().__new__(cls, chunk_count)
+        instance.added = added
+        instance.updated = updated
+        instance.skipped = skipped
+        instance.deleted = deleted
+        instance.failed = failed
+        return instance
+
+    def format_status(self) -> str:
+        return (
+            f"Added: {self.added} | Updated: {self.updated} | "
+            f"Skipped: {self.skipped} | Deleted: {self.deleted}"
+        )
 
 
 class OllamaDocumentEmbedder:
@@ -619,7 +648,9 @@ def ingest_folder(
     profiler: DocumentProfiler | None = None,
     telemetry: RunTelemetry | None = None,
     force: bool = False,
-) -> int:
+    keep_missing: bool = False,
+    verify_hashes: bool = False,
+) -> IngestionSummary:
     if document_extractor is None:
         document_extractor = RoutedDocumentExtractor(
             resolve_backend_leniently(getattr(settings, "extract_backend", "auto"))
@@ -637,6 +668,19 @@ def ingest_folder(
         deleted_count = sum(
             1 for row in store.list_indexed_documents() if str(row[0]) not in live_sources
         )
+    if keep_missing:
+        deleted_count = 0
+        retained_missing_sources = (
+            {
+                str(row[0])
+                for row in store.list_indexed_documents()
+                if str(row[0]) not in live_sources
+            }
+            if hasattr(store, "list_indexed_documents")
+            else set()
+        )
+    else:
+        retained_missing_sources = set()
 
     supports_folder_replace = (
         hasattr(store, "replace_folder")
@@ -657,11 +701,21 @@ def ingest_folder(
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
+            if (
+                force
+                and hasattr(store, "get_indexed_document")
+                and store.get_indexed_document(source) is not None
+            ):
+                modified_count += 1
             if not force and hasattr(store, "get_indexed_document"):
                 existing = store.get_indexed_document(source)
                 if existing is not None:
                     stat = filepath.stat()
-                    if int(existing[2]) == stat.st_mtime_ns and int(existing[3]) == stat.st_size:
+                    if (
+                        int(existing[2]) == stat.st_mtime_ns
+                        and int(existing[3]) == stat.st_size
+                        and (not verify_hashes or str(existing[1]) == compute_file_sha256(filepath))
+                    ):
                         unchanged_sources.add(source)
                         unchanged_count += 1
                         continue
@@ -754,7 +808,14 @@ def ingest_folder(
                 "No indexing changes; skipped %d unchanged file(s)",
                 unchanged_count,
             )
-            return 0
+            return IngestionSummary(
+                0,
+                added=added_count,
+                updated=modified_count,
+                skipped=unchanged_count,
+                deleted=0,
+                failed=failed_count,
+            )
 
         texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
         embeddings: list[list[float]] = []
@@ -787,7 +848,13 @@ def ingest_folder(
             offset += len(chunks)
         replacements.extend((source, []) for source in empty_sources)
 
-        retained_sources = set(staged_sources) | failed_sources | unchanged_sources | empty_sources
+        retained_sources = (
+            set(staged_sources)
+            | failed_sources
+            | unchanged_sources
+            | empty_sources
+            | retained_missing_sources
+        )
         store.drop_vector_index()
         try:
             with telemetry.measure("duckdb_write_ms"):
@@ -811,7 +878,14 @@ def ingest_folder(
             folder,
             failed_count,
         )
-        return indexed
+        return IngestionSummary(
+            indexed,
+            added=added_count,
+            updated=modified_count,
+            skipped=unchanged_count,
+            deleted=deleted_count,
+            failed=failed_count,
+        )
 
     indexed = 0
     pending_sources: list[tuple[str, list[str]]] = []
@@ -898,4 +972,11 @@ def ingest_folder(
         folder,
         failed_count,
     )
-    return indexed
+    return IngestionSummary(
+        indexed,
+        added=added_count,
+        updated=modified_count,
+        skipped=unchanged_count,
+        deleted=deleted_count,
+        failed=failed_count,
+    )

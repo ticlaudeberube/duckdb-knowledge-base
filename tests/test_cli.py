@@ -66,3 +66,22 @@ def test_benchmark_diff_parser_accepts_two_report_paths(tmp_path) -> None:
     assert args.command == "benchmark-diff"
     assert args.baseline == baseline
     assert args.candidate == candidate
+
+
+def test_ingest_parser_accepts_incremental_flags() -> None:
+    parser = build_parser()
+
+    args = parser.parse_args(["ingest", "--keep-missing", "--verify-hashes", "--force"])
+
+    assert args.command == "ingest"
+    assert args.keep_missing is True
+    assert args.verify_hashes is True
+    assert args.force is True
+
+
+def test_status_parser() -> None:
+    parser = build_parser()
+
+    args = parser.parse_args(["status"])
+
+    assert args.command == "status"

@@ -62,6 +62,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Re-process every discovered file regardless of indexed metadata",
     )
+    ingest_parser.add_argument(
+        "--keep-missing",
+        action="store_true",
+        help="Keep indexed sources whose files are no longer present",
+    )
+    ingest_parser.add_argument(
+        "--verify-hashes",
+        action="store_true",
+        help="Verify SHA-256 hashes even when file size and mtime match",
+    )
+
+    commands.add_parser(
+        "status",
+        help="List indexed documents and ingestion metadata",
+    )
 
     extract_parser = commands.add_parser(
         "extract",
@@ -407,11 +422,33 @@ def main(argv: Sequence[str] | None = None) -> None:
             folder = args.folder or settings.documents_path
             if args.full:
                 _run_extraction(settings, folder, args.force)
-            count = ingest_folder(folder, settings, store, force=args.force)
-            print(f"Indexed {count} chunks.")
+            summary = ingest_folder(
+                folder,
+                settings,
+                store,
+                force=args.force,
+                keep_missing=args.keep_missing,
+                verify_hashes=args.verify_hashes,
+            )
+            print(f"Indexed {summary} chunks.")
+            print(summary.format_status())
         elif args.command == "extract":
             folder = args.folder or settings.documents_path
             _run_extraction(settings, folder, args.force)
+        elif args.command == "status":
+            documents = store.list_indexed_documents()
+            if not documents:
+                print("No indexed documents.")
+            else:
+                print("Indexed documents:")
+                for row in documents:
+                    source, _sha256_hash, _mtime_ns, file_size, chunk_count = row[:5]
+                    status = str(row[11])
+                    active = "active" if bool(row[10]) else "inactive"
+                    print(
+                        f"- {source} | {chunk_count} chunks | "
+                        f"{file_size} bytes | {status} | {active}"
+                    )
         else:
             answer = create_rag_pipeline(settings, store).ask(
                 args.question,
