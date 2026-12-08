@@ -30,8 +30,9 @@ Partially delivered: `quality.py`, deterministic quality scoring, the
 
 Still pending: `doc_type`/`freshness_date`, `quality_gate_version`, parent-level
 columns, metadata filtering controls, contextual summaries and cache, Streamlit
-filter/re-ingest actions, and benchmark evidence. Quarantine now sets
-`is_active=FALSE` and retrieval excludes inactive sources.
+filter controls, and benchmark evidence. Quarantine now sets
+`is_active=FALSE`, stores quality reasons, renders an audit table, exposes a
+re-ingest action, and retrieval excludes inactive sources.
 
 ---
 

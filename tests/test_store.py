@@ -92,7 +92,7 @@ def test_quarantined_document_is_inactive_and_excluded_from_search(tmp_path: Pat
 
         document = store.get_indexed_document("bad.pdf")
         assert document is not None
-        assert document[10] == False
+        assert document[11] == False
 
         results = store.search("Corrupted", [1.0, 0.0, 0.0], top_k=1)
 

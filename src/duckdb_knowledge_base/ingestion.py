@@ -797,6 +797,7 @@ def _record_document_state(
     agent_rationale: str | None,
     chunk_count: int,
     ingestion_ms: int = 0,
+    quality_reasons: str = "",
 ) -> None:
     """Record the indexed state of one document.
 
@@ -822,6 +823,7 @@ def _record_document_state(
         quality_score=quality_score,
         review_status=review_status,
         ingestion_ms=ingestion_ms,
+        quality_reasons=quality_reasons,
     )
 
 
@@ -957,6 +959,7 @@ def ingest_folder(
                     None,
                     0,
                     int((time.perf_counter() - document_started) * 1000),
+                    "; ".join(quality.reasons),
                 )
                 empty_sources.add(source)
                 continue

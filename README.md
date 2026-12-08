@@ -191,13 +191,14 @@ Ask a question against your index:
 uv run duckdb-knowledge-base ask "What is this about?"
 ```
 
-Or open the Streamlit UI to see document and passage counts in the sidebar:
+Or open the Streamlit UI to use chat and the **Audit & Quality** dashboard:
 
 ```bash
 uv run streamlit run src/duckdb_knowledge_base/app.py
 ```
 
-Re-running `ingest` re-processes every supported file (true incremental, hash-based skipping of unchanged files during indexing is not yet implemented; only the extraction stage skips unchanged sources by modification time).
+Re-running `ingest` skips unchanged sources by file size and mtime. Use
+`--verify-hashes` for SHA-256 verification or `--force` to reprocess every file.
 
 To persist a conversation:
 

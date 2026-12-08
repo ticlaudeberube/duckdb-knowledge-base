@@ -13,6 +13,12 @@ class AuditOverview:
     quarantined_count: int
     extraction_count: int
     database_file_mb: float
+    average_chunk_chars: float
+    min_chunk_chars: int
+    max_chunk_chars: int
+    duplicate_chunk_count: int
+    short_chunk_count: int
+    failed_extraction_count: int
 
 
 @dataclass(frozen=True)
@@ -25,6 +31,7 @@ class DocumentAuditRow:
     is_active: bool
     review_status: str
     ingestion_ms: int
+    quality_reasons: str
     indexed_at: Any
 
 
@@ -58,6 +65,36 @@ class IngestionAudit:
             if self._database_path.exists()
             else 0.0
         )
+        chunk_stats = self._store.connection.execute(
+            """
+            SELECT
+                COALESCE(AVG(length(content)), 0),
+                COALESCE(MIN(length(content)), 0),
+                COALESCE(MAX(length(content)), 0)
+            FROM chunks
+            """
+        ).fetchone()
+        duplicate_chunk_count = int(
+            self._store.connection.execute(
+                """
+                SELECT COUNT(*) - COUNT(DISTINCT content)
+                FROM chunks
+                """
+            ).fetchone()[0]
+        )
+        short_chunk_count = int(
+            self._store.connection.execute(
+                "SELECT COUNT(*) FROM chunks WHERE length(content) < 100"
+            ).fetchone()[0]
+        )
+        failed_extraction_count = int(
+            self._store.connection.execute(
+                """
+                SELECT COUNT(*) FROM indexed_documents
+                WHERE review_status = 'FAILED_EXTRACTION'
+                """
+            ).fetchone()[0]
+        )
         return AuditOverview(
             chunk_count=chunk_count,
             source_count=source_count,
@@ -65,6 +102,12 @@ class IngestionAudit:
             quarantined_count=quarantined_count,
             extraction_count=extraction_count,
             database_file_mb=size_mb,
+            average_chunk_chars=round(float(chunk_stats[0]), 1),
+            min_chunk_chars=int(chunk_stats[1]),
+            max_chunk_chars=int(chunk_stats[2]),
+            duplicate_chunk_count=duplicate_chunk_count,
+            short_chunk_count=short_chunk_count,
+            failed_extraction_count=failed_extraction_count,
         )
 
     def documents(self) -> list[DocumentAuditRow]:
@@ -74,11 +117,12 @@ class IngestionAudit:
                 chunk_count=int(row[4]),
                 backend=str(row[5]) if row[5] is not None else None,
                 agent_profile=str(row[6]) if row[6] is not None else None,
-                quality_score=float(row[9]),
-                is_active=bool(row[10]),
-                review_status=str(row[11]),
                 ingestion_ms=int(row[8]),
-                indexed_at=row[12],
+                quality_reasons=str(row[9]),
+                quality_score=float(row[10]),
+                is_active=bool(row[11]),
+                review_status=str(row[12]),
+                indexed_at=row[13],
             )
             for row in self._store.list_indexed_documents()
         ]

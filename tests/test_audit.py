@@ -26,6 +26,7 @@ def test_ingestion_audit_reports_indexed_and_quarantined_documents(tmp_path: Pat
             backend="pymupdf",
             quality_score=0.2,
             review_status="NEEDS_REVIEW",
+            quality_reasons="2 table block(s) are missing a header separator row",
         )
 
         audit = IngestionAudit(store, database_path)
@@ -35,4 +36,7 @@ def test_ingestion_audit_reports_indexed_and_quarantined_documents(tmp_path: Pat
     assert overview.source_count == 2
     assert overview.active_count == 1
     assert overview.quarantined_count == 1
+    assert overview.average_chunk_chars >= 0
     assert {document.source for document in documents} == {"good.pdf", "bad.pdf"}
+    quarantined = next(document for document in documents if document.source == "bad.pdf")
+    assert "table block" in quarantined.quality_reasons

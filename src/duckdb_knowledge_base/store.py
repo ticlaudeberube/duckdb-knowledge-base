@@ -116,6 +116,7 @@ class ChunkStore:
                 agent_profile VARCHAR,
                 agent_rationale VARCHAR,
                 ingestion_ms INTEGER NOT NULL DEFAULT 0,
+                quality_reasons VARCHAR DEFAULT '',
                 quality_score DOUBLE DEFAULT 1.0,
                 is_active BOOLEAN DEFAULT TRUE,
                 review_status VARCHAR DEFAULT 'APPROVED'
@@ -130,6 +131,7 @@ class ChunkStore:
             ("agent_profile", "VARCHAR"),
             ("agent_rationale", "VARCHAR"),
             ("ingestion_ms", "INTEGER DEFAULT 0"),
+            ("quality_reasons", "VARCHAR DEFAULT ''"),
             ("quality_score", "DOUBLE DEFAULT 1.0"),
             ("is_active", "BOOLEAN DEFAULT TRUE"),
             ("review_status", "VARCHAR DEFAULT 'APPROVED'"),
@@ -230,6 +232,7 @@ class ChunkStore:
         agent_profile: str | None = None,
         agent_rationale: str | None = None,
         ingestion_ms: int = 0,
+        quality_reasons: str = "",
         quality_score: float = 1.0,
         review_status: str = "APPROVED",
     ) -> None:
@@ -239,10 +242,10 @@ class ChunkStore:
             """
             INSERT INTO indexed_documents (
                 source, sha256_hash, mtime_ns, file_size, chunk_count, backend,
-                agent_profile, agent_rationale, ingestion_ms, quality_score,
-                is_active, review_status
+                agent_profile, agent_rationale, ingestion_ms, quality_reasons,
+                quality_score, is_active, review_status
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (source) DO UPDATE SET
                 sha256_hash = excluded.sha256_hash,
                 mtime_ns = excluded.mtime_ns,
@@ -252,6 +255,7 @@ class ChunkStore:
                 agent_profile = excluded.agent_profile,
                 agent_rationale = excluded.agent_rationale,
                 ingestion_ms = excluded.ingestion_ms,
+                quality_reasons = excluded.quality_reasons,
                 quality_score = excluded.quality_score,
                 is_active = excluded.is_active,
                 review_status = excluded.review_status,
@@ -267,6 +271,7 @@ class ChunkStore:
                 agent_profile,
                 agent_rationale,
                 ingestion_ms,
+                quality_reasons,
                 quality_score,
                 is_active,
                 review_status,
@@ -279,7 +284,7 @@ class ChunkStore:
             """
             SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
                    backend, agent_profile, agent_rationale, ingestion_ms,
-                   quality_score, is_active, review_status, indexed_at
+                   quality_reasons, quality_score, is_active, review_status, indexed_at
             FROM indexed_documents
             WHERE source = ?
             """,
@@ -292,7 +297,7 @@ class ChunkStore:
             """
             SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
                    backend, agent_profile, agent_rationale, ingestion_ms,
-                   quality_score, is_active, review_status, indexed_at
+                   quality_reasons, quality_score, is_active, review_status, indexed_at
             FROM indexed_documents
             ORDER BY indexed_at DESC, source
             """

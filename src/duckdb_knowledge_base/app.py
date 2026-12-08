@@ -81,6 +81,26 @@ def _index_folder(settings: Settings) -> int:
         return ingest_folder(settings.documents_path, settings, store)
 
 
+def _reindex_folder(settings: Settings) -> int:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+        ) as store,
+    ):
+        return ingest_folder(
+            settings.documents_path,
+            settings,
+            store,
+            force=True,
+        )
+
+
 def _ensure_active_session(settings: Settings) -> str:
     with (
         open_database(settings) as connection,
@@ -306,6 +326,13 @@ def _render_audit(settings: Settings) -> None:
     columns[3].metric("Passages", overview.chunk_count)
     columns[4].metric("Database", f"{overview.database_file_mb:.2f} MB")
 
+    chunk_columns = st.columns(5)
+    chunk_columns[0].metric("Avg passage chars", overview.average_chunk_chars)
+    chunk_columns[1].metric("Min passage chars", overview.min_chunk_chars)
+    chunk_columns[2].metric("Max passage chars", overview.max_chunk_chars)
+    chunk_columns[3].metric("Duplicate passages", overview.duplicate_chunk_count)
+    chunk_columns[4].metric("Short passages", overview.short_chunk_count)
+
     st.subheader("Document status")
     if documents:
         st.dataframe(
@@ -319,6 +346,7 @@ def _render_audit(settings: Settings) -> None:
                     "Active": document.is_active,
                     "Review": document.review_status,
                     "Ingestion ms": document.ingestion_ms,
+                    "Quality reasons": document.quality_reasons or "-",
                     "Indexed at": str(document.indexed_at),
                 }
                 for document in documents
@@ -328,6 +356,36 @@ def _render_audit(settings: Settings) -> None:
         )
     else:
         st.caption("No indexed documents recorded.")
+
+    quarantined_documents = [
+        document for document in documents if document.review_status == "NEEDS_REVIEW"
+    ]
+    st.subheader("Quarantined files")
+    if quarantined_documents:
+        st.dataframe(
+            [
+                {
+                    "Source": document.source,
+                    "Quality": round(document.quality_score, 3),
+                    "Reasons": document.quality_reasons or "-",
+                    "Indexed at": str(document.indexed_at),
+                }
+                for document in quarantined_documents
+            ],
+            use_container_width=True,
+            hide_index=True,
+        )
+        if st.button("Re-ingest after manual edit", use_container_width=True):
+            try:
+                with st.spinner("Re-running quality gate and re-indexing…"):
+                    indexed = _reindex_folder(settings)
+                st.success(f"Re-ingest complete · {indexed:,} passages indexed.")
+                st.rerun()
+            except Exception as error:
+                LOGGER.exception("Could not re-ingest quarantined documents")
+                st.error(f"Re-ingest failed: {error}")
+    else:
+        st.caption("No quarantined documents.")
 
     st.subheader("Extraction buffers")
     if extractions:

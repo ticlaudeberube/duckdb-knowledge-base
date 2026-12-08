@@ -657,8 +657,9 @@ Each milestone names the skills it must follow, per the pattern in
   - Keep the flat strategy as the default until the gate in §10 passes.
 - [x] **11.6 Audit & dashboard** (`architecture-standards`, `duck-db-rag-storage`)
   - `src/duckdb_knowledge_base/audit.py` provides read-only document, quarantine,
-    extraction, and database metrics.
-  - `app.py` exposes the `Audit & Quality` tab.
+    extraction, chunk, and database metrics.
+  - `app.py` exposes the `Audit & Quality` tab with quarantine reasons,
+    extraction buffers, passage length/distribution, and re-ingest controls.
 - [ ] **11.7 Measurement & documentation (partially delivered)** (`docker-and-ollama-ops`)
   - User and architecture documentation now describes the implemented buffer,
     profiler, quality, and flag boundaries.
