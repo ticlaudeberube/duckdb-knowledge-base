@@ -725,6 +725,7 @@ def _embed_and_store_sources(
         raise RuntimeError(
             f"Embedding provider returned {len(embeddings)} embeddings for {len(texts)} chunks"
         )
+
     offset = 0
     for source, chunks in sources:
         source_embeddings = embeddings[offset : offset + len(chunks)]
@@ -838,6 +839,40 @@ def _record_document_state(
     )
 
 
+def _source_snapshot(filepath: Path) -> tuple[int, int, str]:
+    stat = filepath.stat()
+    return stat.st_mtime_ns, stat.st_size, compute_file_sha256(filepath)
+
+
+def _document_metadata(
+    filepath: Path,
+    backend: ExtractionBackend,
+    *,
+    quality_score: float,
+    review_status: str,
+    agent_profile: str | None,
+    agent_rationale: str | None,
+    chunk_count: int,
+    ingestion_ms: int,
+    quality_reasons: str = "",
+) -> dict[str, object]:
+    stat = filepath.stat()
+    return {
+        "sha256_hash": compute_file_sha256(filepath),
+        "mtime_ns": stat.st_mtime_ns,
+        "file_size": stat.st_size,
+        "chunk_count": chunk_count,
+        "backend": backend.value,
+        "agent_profile": agent_profile,
+        "agent_rationale": agent_rationale,
+        "ingestion_ms": ingestion_ms,
+        "quality_reasons": quality_reasons,
+        "quality_score": quality_score,
+        "is_active": review_status == "APPROVED",
+        "review_status": review_status,
+    }
+
+
 def ingest_folder(
     folder: Path,
     settings: Settings,
@@ -901,11 +936,15 @@ def ingest_folder(
         min_score = float(getattr(settings, "quality_gate_min_score", 0.75))
         gate_enabled = bool(getattr(settings, "quality_gate_enabled", False))
         unchanged_sources: set[str] = set()
+        document_metadata: dict[str, dict[str, object]] = {}
+        source_snapshots: dict[str, tuple[int, int, str]] = {}
 
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
             document_started = time.perf_counter()
+            source_snapshot = _source_snapshot(filepath)
+            source_snapshots[source] = source_snapshot
             if (
                 force
                 and hasattr(store, "get_indexed_document")
@@ -943,8 +982,27 @@ def ingest_folder(
                 LOGGER.exception("Extraction failed for %s; retaining existing chunks", filepath)
                 LOGGER.debug("Extraction error details: %s", error)
                 continue
+            if _source_snapshot(filepath) != source_snapshot:
+                failed_count += 1
+                failed_sources.add(source)
+                LOGGER.warning(
+                    "Source changed during extraction; retaining existing chunks for %s",
+                    filepath,
+                )
+                continue
             if not markdown.strip():
                 empty_sources.add(source)
+                document_metadata[source] = _document_metadata(
+                    filepath,
+                    backend,
+                    quality_score=0.0,
+                    review_status="NEEDS_REVIEW",
+                    agent_profile=None,
+                    agent_rationale=None,
+                    chunk_count=0,
+                    ingestion_ms=int((time.perf_counter() - document_started) * 1000),
+                    quality_reasons="No text extracted",
+                )
                 LOGGER.warning("No text found; removing stale chunks for %s", filepath)
                 continue
 
@@ -959,18 +1017,16 @@ def ingest_folder(
                     quality.score,
                     "; ".join(quality.reasons),
                 )
-                _record_document_state(
-                    store,
-                    source,
+                document_metadata[source] = _document_metadata(
                     filepath,
                     backend,
-                    quality.score,
-                    "NEEDS_REVIEW",
-                    None,
-                    None,
-                    0,
-                    int((time.perf_counter() - document_started) * 1000),
-                    "; ".join(quality.reasons),
+                    quality_score=quality.score,
+                    review_status="NEEDS_REVIEW",
+                    agent_profile=None,
+                    agent_rationale=None,
+                    chunk_count=0,
+                    ingestion_ms=int((time.perf_counter() - document_started) * 1000),
+                    quality_reasons="; ".join(quality.reasons),
                 )
                 empty_sources.add(source)
                 continue
@@ -990,17 +1046,15 @@ def ingest_folder(
                 ]
             if chunks:
                 staged_sources[source] = chunks
-                _record_document_state(
-                    store,
-                    source,
+                document_metadata[source] = _document_metadata(
                     filepath,
                     backend,
-                    quality.score,
-                    "APPROVED",
-                    profile.name,
-                    profile.rationale,
-                    len(chunks),
-                    int((time.perf_counter() - document_started) * 1000),
+                    quality_score=quality.score,
+                    review_status="APPROVED",
+                    agent_profile=profile.name,
+                    agent_rationale=profile.rationale,
+                    chunk_count=len(chunks),
+                    ingestion_ms=int((time.perf_counter() - document_started) * 1000),
                 )
             else:
                 empty_sources.add(source)
@@ -1025,7 +1079,8 @@ def ingest_folder(
                 failed=failed_count,
             )
 
-        texts = [chunk for chunks in staged_sources.values() for chunk in chunks]
+        embedding_staged_sources = dict(staged_sources)
+        texts = [chunk for chunks in embedding_staged_sources.values() for chunk in chunks]
         embeddings: list[list[float]] = []
         if texts:
             with telemetry.measure("embed_ms"):
@@ -1037,9 +1092,55 @@ def ingest_folder(
                 f"Embedding provider returned {len(embeddings)} embeddings for {len(texts)} chunks"
             )
 
+        changed_during_processing: set[str] = set()
+        for source in set(staged_sources) | empty_sources:
+            snapshot = source_snapshots.get(source)
+            if snapshot is None:
+                continue
+            try:
+                if _source_snapshot(Path(source)) != snapshot:
+                    changed_during_processing.add(source)
+            except OSError:
+                changed_during_processing.add(source)
+        if changed_during_processing:
+            for source in changed_during_processing:
+                staged_sources.pop(source, None)
+                empty_sources.discard(source)
+                document_metadata.pop(source, None)
+                failed_sources.add(source)
+                failed_count += 1
+                LOGGER.warning(
+                    "Source changed while it was being processed; retaining existing chunks for %s",
+                    source,
+                )
+
+        if (
+            changed_during_processing
+            and not staged_sources
+            and not empty_sources
+            and deleted_count == 0
+        ):
+            telemetry.record_counter("chunk_count", 0)
+            telemetry.record_counter("source_count", 0)
+            telemetry.record_counter("added_count", added_count)
+            telemetry.record_counter("modified_count", modified_count)
+            telemetry.record_counter("unchanged_count", unchanged_count)
+            telemetry.record_counter("deleted_count", 0)
+            return IngestionSummary(
+                0,
+                added=added_count,
+                updated=modified_count,
+                skipped=unchanged_count,
+                deleted=0,
+                failed=failed_count,
+            )
+
         offset = 0
         replacements: list[tuple[str, list[tuple[str, list[float]]]]] = []
-        for source, chunks in staged_sources.items():
+        for source, chunks in embedding_staged_sources.items():
+            if source in changed_during_processing:
+                offset += len(chunks)
+                continue
             source_embeddings = embeddings[offset : offset + len(chunks)]
             replacements.append(
                 (
@@ -1066,7 +1167,11 @@ def ingest_folder(
         store.drop_vector_index()
         try:
             with telemetry.measure("duckdb_write_ms"):
-                indexed = store.replace_folder(replacements, retained_sources)
+                indexed = store.replace_folder(
+                    replacements,
+                    retained_sources,
+                    document_metadata,
+                )
         finally:
             try:
                 with telemetry.measure("duckdb_write_ms"):

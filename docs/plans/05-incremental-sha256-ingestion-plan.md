@@ -8,8 +8,9 @@
 `indexed_documents`, `extracted_documents`, file hashing helpers,
 NEW/MODIFIED/UNCHANGED/DELETED classification, `--force`, `--verify-hashes`,
 `--keep-missing`, `status`, and Added/Updated/Skipped/Deleted summaries exist.
-Metadata is reconciled with folder replacement, but full atomicity and benchmark
-evidence remain pending.
+Chunk and metadata replacement now occurs in the same folder transaction;
+concurrent source changes are detected and preserve existing chunks. Benchmark
+evidence remains pending.
 
 ---
 

@@ -73,8 +73,8 @@ The following current boundaries must not be represented as completed behavior:
 
 ### Remaining correctness and efficiency work
 
-- true incremental indexing with NEW/MODIFIED/UNCHANGED/DELETED classification,
-  skipped extraction/embedding, atomic metadata updates, and deletion sync;
+- incremental indexing classification and concurrent-change protection are implemented;
+  benchmark unchanged re-ingest latency and fully exercise deletion synchronization;
 - embedding adapter tests for empty input, exact/overflow batch boundaries, and
   malformed provider results;
 - deterministic reciprocal-rank fusion is implemented; a data-backed relevance threshold remains pending;
@@ -101,7 +101,7 @@ the documentation hierarchy, not the delivery order.
 | Plan | Delivered | Still pending |
 | :--- | :--- | :--- |
 | [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter, incremental unchanged-source fast path, embedding boundary validation, deterministic RRF | Relevance threshold, streaming, diagnostics |
-| [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | Classification, hash/mtime skipping, force/verify-hashes/keep-missing, deletion sync, `status` summary | Atomic metadata with each folder transaction and benchmark evidence |
+| [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | Classification, hash/mtime skipping, force/verify-hashes/keep-missing, deletion sync, `status` summary, atomic chunk/metadata replacement | Benchmark evidence |
 | [12](./plans/12-structure-aware-chunker-plan.md) — structure-aware chunker | `StructuralBlock`, heading/table helpers, and table splitting | Strategy setting, ingestion integration, metadata columns, measured rollout |
 | [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry, OCR/vision routing, Audit & Quality tab with chunk/extraction metrics | `ingestion_ms`, strategy metadata, chunker integration, benchmarks |
 | [15](./plans/15-metadata-contextual-quality-gate-plan.md) — metadata/quality | Governance columns, deterministic quarantine, trustworthy `is_active`, quarantine reasons, extraction-quality audit, re-ingestion action | Metadata filtering UI, contextual summaries, benchmarks |

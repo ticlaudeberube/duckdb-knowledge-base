@@ -427,6 +427,7 @@ class ChunkStore:
         self,
         replacements: list[tuple[str, list[tuple[str, list[float]]]]],
         retained_sources: set[str],
+        document_metadata: dict[str, dict[str, object]] | None = None,
     ) -> int:
         """Replace a complete folder snapshot in one transaction."""
         rows = self._connection.execute("SELECT DISTINCT source FROM chunks").fetchall()
@@ -457,6 +458,46 @@ class ChunkStore:
                     [(source, content, embedding) for content, embedding in chunks],
                 )
                 indexed += len(chunks)
+            for source, metadata in (document_metadata or {}).items():
+                self._connection.execute(
+                    """
+                    INSERT INTO indexed_documents (
+                        source, sha256_hash, mtime_ns, file_size, chunk_count,
+                        backend, agent_profile, agent_rationale, ingestion_ms,
+                        quality_reasons, quality_score, is_active, review_status
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (source) DO UPDATE SET
+                        sha256_hash = excluded.sha256_hash,
+                        mtime_ns = excluded.mtime_ns,
+                        file_size = excluded.file_size,
+                        chunk_count = excluded.chunk_count,
+                        backend = excluded.backend,
+                        agent_profile = excluded.agent_profile,
+                        agent_rationale = excluded.agent_rationale,
+                        ingestion_ms = excluded.ingestion_ms,
+                        quality_reasons = excluded.quality_reasons,
+                        quality_score = excluded.quality_score,
+                        is_active = excluded.is_active,
+                        review_status = excluded.review_status,
+                        indexed_at = now();
+                    """,
+                    [
+                        source,
+                        metadata.get("sha256_hash", ""),
+                        metadata.get("mtime_ns", 0),
+                        metadata.get("file_size", 0),
+                        metadata.get("chunk_count", 0),
+                        metadata.get("backend"),
+                        metadata.get("agent_profile"),
+                        metadata.get("agent_rationale"),
+                        metadata.get("ingestion_ms", 0),
+                        metadata.get("quality_reasons", ""),
+                        metadata.get("quality_score", 1.0),
+                        metadata.get("is_active", True),
+                        metadata.get("review_status", "APPROVED"),
+                    ],
+                )
         except BaseException:
             self._connection.execute("ROLLBACK;")
             raise
@@ -624,5 +665,10 @@ class ChunkWriterAdapter:
         self,
         replacements: list[tuple[str, list[tuple[str, list[float]]]]],
         retained_sources: set[str],
+        document_metadata: dict[str, dict[str, object]] | None = None,
     ) -> int:
-        return self._store.replace_folder(replacements, retained_sources)
+        return self._store.replace_folder(
+            replacements,
+            retained_sources,
+            document_metadata,
+        )

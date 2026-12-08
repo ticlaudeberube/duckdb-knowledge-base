@@ -50,6 +50,7 @@ class ChunkWriter(Protocol):
         self,
         replacements: list[tuple[str, list[tuple[str, list[float]]]]],
         retained_sources: set[str],
+        document_metadata: dict[str, dict[str, object]] | None = None,
     ) -> int: ...
 
 

@@ -7,6 +7,39 @@ from duckdb_knowledge_base.store import (
 )
 
 
+def test_replace_folder_updates_chunks_and_metadata_atomically(tmp_path: Path) -> None:
+    database_path = tmp_path / "atomic.duckdb"
+    source = str((tmp_path / "document.txt").resolve())
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        indexed = store.replace_folder(
+            [(source, [("Replacement", [1.0, 0.0, 0.0])])],
+            {source},
+            {
+                source: {
+                    "sha256_hash": "abc",
+                    "mtime_ns": 10,
+                    "file_size": 20,
+                    "chunk_count": 1,
+                    "backend": "pymupdf",
+                    "agent_profile": "HIERARCHICAL",
+                    "agent_rationale": "test",
+                    "ingestion_ms": 5,
+                    "quality_reasons": "",
+                    "quality_score": 1.0,
+                    "is_active": True,
+                    "review_status": "APPROVED",
+                }
+            },
+        )
+
+        document = store.get_indexed_document(source)
+
+    assert indexed == 1
+    assert document is not None
+    assert document[4] == 1
+    assert document[11] == True
+
+
 def test_hybrid_search_returns_vector_and_keyword_matches(tmp_path: Path) -> None:
     database_path = tmp_path / "rag.duckdb"
     with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:

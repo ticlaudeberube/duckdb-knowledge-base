@@ -27,6 +27,60 @@ def test_ingestion_summary_format_status() -> None:
     assert summary.format_status() == "Added: 2 | Updated: 1 | Skipped: 3 | Deleted: 1"
 
 
+def test_ingest_folder_preserves_existing_chunks_when_source_changes_during_embedding(tmp_path):
+    document = tmp_path / "document.txt"
+    document.write_text("Original text", encoding="utf-8")
+    database_path = tmp_path / "rag.duckdb"
+    source = str(document.resolve())
+
+    class ChangingEmbedder:
+        def embed_documents(self, texts):
+            document.write_text("Changed concurrently", encoding="utf-8")
+            return [[0.1, 0.2] for _ in texts]
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+        markdown_buffer_enabled=False,
+        extract_backend="auto",
+        agent_mode="heuristic",
+        quality_gate_enabled=False,
+        quality_gate_min_score=0.75,
+    )
+
+    with ChunkStore(
+        database_path,
+        embedding_dimensions=2,
+        memory_limit="1GB",
+        embedding_model="test",
+    ) as store:
+        with store.replace_source(source):
+            store.insert_chunks([(source, "Existing passage", [1.0, 0.0])])
+        store.record_indexed_document(
+            source=source,
+            sha256_hash="old",
+            mtime_ns=1,
+            file_size=13,
+            chunk_count=1,
+        )
+
+        summary = ingestion.ingest_folder(
+            tmp_path,
+            settings,
+            store,
+            document_embedder=ChangingEmbedder(),
+            document_extractor=ingestion.NativeDocumentExtractor(),
+        )
+
+        assert store.stats() == (1, 1)
+
+    assert summary.failed == 1
+
+
 def test_embed_and_store_sources_batches_chunks_across_files():
     class FakeClient:
         def __init__(self):
