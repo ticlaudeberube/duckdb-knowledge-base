@@ -28,9 +28,9 @@ Partially delivered: `quality.py`, deterministic quality scoring, the
 `quality_score`/`is_active`/`review_status` columns, opt-in quarantine, and
 `quality_gate_ms` telemetry exist.
 
-Still pending: `doc_type`/`freshness_date`, `quality_gate_version`, parent-level
-columns, metadata filtering controls, contextual summaries and cache, Streamlit
-filter controls, and benchmark evidence. Quarantine now sets
+Still pending: parent-level columns, contextual summaries, and benchmark
+evidence. `doc_type`, `freshness_date`, `quality_gate_version`, gated metadata
+filtering, and Streamlit filter controls are implemented. Quarantine sets
 `is_active=FALSE`, stores quality reasons, renders an audit table, exposes a
 re-ingest action, and retrieval excludes inactive sources.
 
@@ -570,8 +570,8 @@ Each milestone names the skills it must follow, per the pattern in
 - [ ] **8.1 Schema (partially delivered)** (`duck-db-rag-storage`)
   - `quality_score`, `is_active`, and `review_status` exist on
     `indexed_documents`.
-  - Add `doc_type`, `freshness_date`, and the filtering columns to
-    `parent_chunks` with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
+  - `doc_type`, `freshness_date`, and the quality-gate metadata version exist;
+    parent-level columns remain pending with plan 08.
   - Maintain `is_active` atomically with quarantine and record
     `quality_gate_version` in `rag_metadata` with the same
     mismatch-means-rebuild rule the embedding metadata uses.
@@ -580,20 +580,17 @@ Each milestone names the skills it must follow, per the pattern in
     `compute_markdown_quality()` results.
   - The ingestion path gives a quarantined file an `indexed_documents` row with
     `review_status='NEEDS_REVIEW'` and removes its chunks without embedding.
-  - Atomic `is_active=FALSE` maintenance remains part of milestone 8.1.
+  - Atomic `is_active=FALSE` maintenance is delivered.
 - [ ] **8.3 Metadata pre-filtering** (`duck-db-rag-storage`)
-  - Add the `RetrievalFilter` dataclass and the optional protocol argument in
-    `protocols.py`.
-  - Apply the eligibility predicate to both the vector and the keyword branch,
-     in the flat and the parent/child topology, with the bounded retry from
-    §5.2.
-  - Apply the filter to the second-hop retrieval as well.
+  - `RetrievalFilter`, the protocol argument, both flat branches, and the
+    second-hop path are implemented. Parent/child and the bounded retry remain
+    pending with that topology.
 - [ ] **8.4 Contextual summaries** (`architecture-standards`, `pytest-testing-standards`)
   - Extend `format_contextual_child()` with the optional summary parameter.
   - Add the summary generation and the SHA-256 cache on the parent row.
-- [ ] **8.5 Streamlit and audit** (`architecture-standards`)
-  - Add the sidebar filter and the quarantined-files table to plan 14's audit
-    tab, and the re-ingest action.
+- [x] **8.5 Streamlit and audit** (`architecture-standards`)
+  - The sidebar filter, quarantined-files table, and re-ingest action are
+    delivered.
 - [ ] **8.6 Measurement and documentation (partially delivered)** (`docker-and-ollama-ops`)
   - User documentation now records the implemented scoring/quarantine behavior
     and its current filtering/audit boundaries.

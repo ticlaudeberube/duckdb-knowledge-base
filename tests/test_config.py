@@ -101,6 +101,41 @@ def test_query_rewrite_settings_accept_valid_overrides(monkeypatch, tmp_path: Pa
     assert settings.rewrite_max_tokens == 64
 
 
+def test_retrieval_feature_settings_are_gated_by_default(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in (
+        "RAG_METADATA_FILTER_ENABLED",
+        "RAG_CACHE_ENABLED",
+        "RAG_RERANK_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    settings = Settings.from_env()
+
+    assert settings.metadata_filter_enabled is False
+    assert settings.cache_enabled is False
+    assert settings.rerank_enabled is False
+    assert settings.rrf_min_score == 0.0
+
+
+def test_retrieval_feature_settings_accept_valid_overrides(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_METADATA_FILTER_ENABLED", "true")
+    monkeypatch.setenv("RAG_DEFAULT_MIN_QUERY_QUALITY", "0.8")
+    monkeypatch.setenv("RAG_CACHE_ENABLED", "true")
+    monkeypatch.setenv("RAG_CACHE_SIMILARITY_THRESHOLD", "0.95")
+    monkeypatch.setenv("RAG_RERANK_ENABLED", "true")
+    monkeypatch.setenv("RAG_RERANK_MODEL", "test-reranker")
+    monkeypatch.setenv("RAG_RERANK_TOP_N", "32")
+
+    settings = Settings.from_env()
+
+    assert settings.default_min_query_quality == 0.8
+    assert settings.cache_similarity_threshold == 0.95
+    assert settings.rerank_model == "test-reranker"
+    assert settings.rerank_top_n == 32
+
+
 def test_extraction_settings_accept_ocr_table_and_vision_overrides(
     monkeypatch,
     tmp_path: Path,

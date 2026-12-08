@@ -9,7 +9,7 @@ from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.database import open_database
 from duckdb_knowledge_base.ingestion import ingest_folder
 from duckdb_knowledge_base.rag import Answer, ask_chat
-from duckdb_knowledge_base.store import ChunkStore
+from duckdb_knowledge_base.store import ChunkStore, RetrievalFilter
 
 LOGGER = logging.getLogger(__name__)
 
@@ -24,6 +24,7 @@ def _read_stats(settings: Settings) -> tuple[int, int]:
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         return store.stats()
@@ -41,6 +42,7 @@ def _read_audit(
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         audit = IngestionAudit(store, settings.database_path)
@@ -62,6 +64,7 @@ def _index_folder(settings: Settings) -> int:
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         return ingest_folder(settings.documents_path, settings, store)
@@ -77,6 +80,7 @@ def _reindex_folder(settings: Settings) -> int:
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         return ingest_folder(
@@ -128,6 +132,8 @@ def _answer_question(
     settings: Settings,
     top_k: int,
     session_id: str,
+    filters: RetrievalFilter | None,
+    use_cache: bool,
 ) -> Answer:
     with (
         open_database(settings) as connection,
@@ -138,6 +144,7 @@ def _answer_question(
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
         ConversationStore(
             settings.database_path,
@@ -151,7 +158,25 @@ def _answer_question(
             conversations,
             store,
             top_k,
+            filters=filters,
+            use_cache=use_cache,
         )
+
+
+def _read_document_types(settings: Settings) -> list[str]:
+    with (
+        open_database(settings) as connection,
+        ChunkStore(
+            settings.database_path,
+            settings.embedding_dimensions,
+            settings.memory_limit,
+            settings.retrieval_candidate_multiplier,
+            settings.embedding_model,
+            connection=connection,
+            rrf_min_score=settings.rrf_min_score,
+        ) as store,
+    ):
+        return store.list_document_types()
 
 
 def _render_sidebar(settings: Settings) -> None:
@@ -193,6 +218,34 @@ def _render_sidebar(settings: Settings) -> None:
             LOGGER.exception("Could not reset chat")
             st.sidebar.error(f"Could not reset chat: {error}")
 
+    if settings.metadata_filter_enabled:
+        st.sidebar.divider()
+        st.sidebar.caption("Retrieval filters")
+        try:
+            document_types = _read_document_types(settings)
+        except Exception as error:
+            LOGGER.exception("Could not read document types")
+            st.sidebar.error(f"Could not load document filters: {error}")
+            document_types = []
+        if document_types:
+            st.sidebar.multiselect(
+                "Document types",
+                document_types,
+                key="document_type_filter",
+                help="Leave empty to search every document type.",
+            )
+        st.sidebar.toggle(
+            "Include inactive documents",
+            key="include_inactive_documents",
+            help="Include quarantined or manually deactivated documents.",
+        )
+    if settings.cache_enabled:
+        st.sidebar.toggle(
+            "Bypass response cache",
+            key="bypass_response_cache",
+            help="Force a fresh retrieval and model answer for the next question.",
+        )
+
     st.sidebar.divider()
     st.sidebar.caption(f"Embedding · `{settings.embedding_model}`")
     st.sidebar.caption(f"Answer model · `{settings.chat_model}`")
@@ -233,12 +286,30 @@ def _render_chat(settings: Settings, session_id: str) -> None:
         with st.chat_message("assistant"):
             with st.spinner("Searching and composing an answer…"):
                 try:
-                    answer = _answer_question(question, settings, top_k, session_id)
+                    filters = None
+                    if settings.metadata_filter_enabled:
+                        filters = RetrievalFilter(
+                            doc_types=tuple(st.session_state.get("document_type_filter", ())),
+                            min_quality=settings.default_min_query_quality,
+                            include_inactive=bool(
+                                st.session_state.get("include_inactive_documents", False)
+                            ),
+                        )
+                    answer = _answer_question(
+                        question,
+                        settings,
+                        top_k,
+                        session_id,
+                        filters,
+                        not bool(st.session_state.get("bypass_response_cache", False)),
+                    )
                 except Exception as error:
                     LOGGER.exception("Could not answer question")
                     st.error(f"Could not answer this question: {error}")
                     return
             st.markdown(answer.text)
+            if answer.cached:
+                st.badge("Cached response", icon=":material/cached:", color="blue")
             if answer.sources:
                 with st.expander("Sources"):
                     for source in answer.sources:
@@ -353,7 +424,7 @@ def _render_audit(settings: Settings) -> None:
             st.echarts_chart(
                 {
                     "legend": {},
-                    "tooltip": {"trigger": "axis", "valueFormatter": "ms"},
+                    "tooltip": {"trigger": "axis", "valueFormatter": "%.0f ms"},
                     "dataset": {"source": latency_df},
                     "xAxis": {"type": "category"},
                     "yAxis": {"type": "value"},
@@ -396,6 +467,7 @@ def _render_audit(settings: Settings) -> None:
             [
                 {
                     "Source": document.source,
+                    "Type": document.doc_type,
                     "Backend": document.backend or "-",
                     "Profile": document.agent_profile or "-",
                     "Chunks": document.chunk_count,
@@ -410,6 +482,7 @@ def _render_audit(settings: Settings) -> None:
             ],
             width="stretch",
             hide_index=True,
+            alt="Indexed document status, quality, and ingestion metrics",
         )
     else:
         st.caption("No indexed documents recorded.")
@@ -431,6 +504,7 @@ def _render_audit(settings: Settings) -> None:
             ],
             width="stretch",
             hide_index=True,
+            alt="Quarantined documents and their quality-gate reasons",
         )
         if st.button("Re-ingest after manual edit", width="stretch"):
             try:
@@ -459,6 +533,7 @@ def _render_audit(settings: Settings) -> None:
             ],
             width="stretch",
             hide_index=True,
+            alt="Extraction buffers, table counts, and processing times",
         )
     else:
         st.caption("No extraction buffers recorded.")

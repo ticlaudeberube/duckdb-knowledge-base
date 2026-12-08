@@ -193,10 +193,8 @@ class RunTelemetry:
 def config_snapshot(settings: Any) -> dict[str, Any]:
     """Describe the active configuration so a run artifact is self-describing.
 
-    Only flags that exist today are reported. ``RAG_GRAPH_ENABLED``,
-    ``RAG_RERANK_ENABLED``, and ``RAG_CACHE_ENABLED`` are reserved for later
-    plans and are listed under ``reserved_feature_flags`` so readers know they
-    were not silently ignored.
+    Only flags that exist today are reported. Reserved future flags are kept
+    separate so evaluation artifacts can distinguish enabled behavior.
     """
     return {
         "chat_model": getattr(settings, "chat_model", None),
@@ -206,6 +204,7 @@ def config_snapshot(settings: Any) -> dict[str, Any]:
         "chunk_size": getattr(settings, "chunk_size", None),
         "chunk_overlap": getattr(settings, "chunk_overlap", None),
         "retrieval_candidate_multiplier": getattr(settings, "retrieval_candidate_multiplier", None),
+        "rrf_min_score": getattr(settings, "rrf_min_score", 0.0),
         "context_length": getattr(settings, "context_length", None),
         "max_output_tokens": getattr(settings, "max_output_tokens", None),
         "memory_limit": getattr(settings, "memory_limit", None),
@@ -221,6 +220,23 @@ def config_snapshot(settings: Any) -> dict[str, Any]:
             "RAG_OCR_LANGUAGES": ",".join(getattr(settings, "ocr_languages", ("fr", "en"))),
             "RAG_TABLE_MODE": getattr(settings, "table_mode", "accurate"),
             "OLLAMA_VISION_MODEL": getattr(settings, "vision_model", "qwen3-vl:2b"),
+            "RAG_METADATA_FILTER_ENABLED": bool(
+                getattr(settings, "metadata_filter_enabled", False)
+            ),
+            "RAG_DEFAULT_MIN_QUERY_QUALITY": getattr(
+                settings,
+                "default_min_query_quality",
+                0.0,
+            ),
+            "RAG_RERANK_ENABLED": bool(getattr(settings, "rerank_enabled", False)),
+            "RAG_RERANK_MODEL": getattr(settings, "rerank_model", None),
+            "RAG_RERANK_TOP_N": getattr(settings, "rerank_top_n", 0),
+            "RAG_CACHE_ENABLED": bool(getattr(settings, "cache_enabled", False)),
+            "RAG_CACHE_SIMILARITY_THRESHOLD": getattr(
+                settings,
+                "cache_similarity_threshold",
+                0.0,
+            ),
         },
         "reserved_feature_flags": {
             "RAG_GRAPH_ENABLED": False,

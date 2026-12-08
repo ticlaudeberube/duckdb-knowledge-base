@@ -18,6 +18,28 @@ class ChunkSearchResult:
     score: float
 
 
+@dataclass(frozen=True)
+class RetrievalFilter:
+    doc_types: tuple[str, ...] = ()
+    min_quality: float = 0.0
+    include_inactive: bool = False
+
+    def __post_init__(self) -> None:
+        if not 0.0 <= self.min_quality <= 1.0:
+            raise ValueError("Retrieval min_quality must be between 0.0 and 1.0")
+        normalized = tuple(
+            dict.fromkeys(value.strip() for value in self.doc_types if value.strip())
+        )
+        object.__setattr__(self, "doc_types", normalized)
+
+    def cache_key(self) -> str:
+        doc_types = ",".join(sorted(self.doc_types)) or "*"
+        return (
+            f"doc_types={doc_types};min_quality={self.min_quality:.4f};"
+            f"include_inactive={int(self.include_inactive)}"
+        )
+
+
 class ChunkStore:
     def __init__(
         self,
@@ -28,6 +50,7 @@ class ChunkStore:
         embedding_model: str | None = None,
         *,
         connection: duckdb.DuckDBPyConnection | None = None,
+        rrf_min_score: float = 0.0,
     ) -> None:
         if connection is None:
             database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +65,9 @@ class ChunkStore:
             self._connection = connection
             self._owns_connection = False
         self._embedding_dimensions = embedding_dimensions
+        if rrf_min_score < 0:
+            raise ValueError("rrf_min_score must be non-negative")
+        self._rrf_min_score = rrf_min_score
         self._retrieval_candidate_multiplier = retrieval_candidate_multiplier or 1
         if self._retrieval_candidate_multiplier < 1:
             raise ValueError("retrieval_candidate_multiplier must be positive")
@@ -72,12 +98,17 @@ class ChunkStore:
         )
         self._create_extraction_tables()
         self._validate_or_record_metadata(embedding_dimensions, embedding_model)
+        self._validate_or_record_quality_gate_version()
         self.create_vector_index()
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
         """Expose the shared connection for narrowly scoped read-only audit queries."""
         return self._connection
+
+    @property
+    def embedding_dimensions(self) -> int:
+        return self._embedding_dimensions
 
     def _create_extraction_tables(self) -> None:
         """Create the extraction bookkeeping tables.
@@ -119,7 +150,10 @@ class ChunkStore:
                 quality_reasons VARCHAR DEFAULT '',
                 quality_score DOUBLE DEFAULT 1.0,
                 is_active BOOLEAN DEFAULT TRUE,
-                review_status VARCHAR DEFAULT 'APPROVED'
+                review_status VARCHAR DEFAULT 'APPROVED',
+                doc_type VARCHAR DEFAULT 'general',
+                freshness_date TIMESTAMP,
+                content_sha256 VARCHAR
             );
             """
         )
@@ -135,6 +169,9 @@ class ChunkStore:
             ("quality_score", "DOUBLE DEFAULT 1.0"),
             ("is_active", "BOOLEAN DEFAULT TRUE"),
             ("review_status", "VARCHAR DEFAULT 'APPROVED'"),
+            ("doc_type", "VARCHAR DEFAULT 'general'"),
+            ("freshness_date", "TIMESTAMP"),
+            ("content_sha256", "VARCHAR"),
         ):
             self._connection.execute(
                 f"ALTER TABLE indexed_documents ADD COLUMN IF NOT EXISTS {column} {ddl}"
@@ -260,6 +297,9 @@ class ChunkStore:
         quality_reasons: str = "",
         quality_score: float = 1.0,
         review_status: str = "APPROVED",
+        doc_type: str = "general",
+        freshness_date: object | None = None,
+        content_sha256: str | None = None,
     ) -> None:
         """Record the indexed state of one document."""
         is_active = review_status == "APPROVED"
@@ -268,9 +308,10 @@ class ChunkStore:
             INSERT INTO indexed_documents (
                 source, sha256_hash, mtime_ns, file_size, chunk_count, backend,
                 agent_profile, agent_rationale, ingestion_ms, quality_reasons,
-                quality_score, is_active, review_status
+                quality_score, is_active, review_status, doc_type, freshness_date,
+                content_sha256
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (source) DO UPDATE SET
                 sha256_hash = excluded.sha256_hash,
                 mtime_ns = excluded.mtime_ns,
@@ -284,6 +325,9 @@ class ChunkStore:
                 quality_score = excluded.quality_score,
                 is_active = excluded.is_active,
                 review_status = excluded.review_status,
+                doc_type = excluded.doc_type,
+                freshness_date = excluded.freshness_date,
+                content_sha256 = excluded.content_sha256,
                 indexed_at = now();
             """,
             [
@@ -300,6 +344,9 @@ class ChunkStore:
                 quality_score,
                 is_active,
                 review_status,
+                doc_type or "general",
+                freshness_date,
+                content_sha256,
             ],
         )
 
@@ -309,7 +356,8 @@ class ChunkStore:
             """
             SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
                    backend, agent_profile, agent_rationale, ingestion_ms,
-                   quality_reasons, quality_score, is_active, review_status, indexed_at
+                   quality_reasons, quality_score, is_active, review_status, indexed_at,
+                   doc_type, freshness_date, content_sha256
             FROM indexed_documents
             WHERE source = ?
             """,
@@ -322,11 +370,25 @@ class ChunkStore:
             """
             SELECT source, sha256_hash, mtime_ns, file_size, chunk_count,
                    backend, agent_profile, agent_rationale, ingestion_ms,
-                   quality_reasons, quality_score, is_active, review_status, indexed_at
+                   quality_reasons, quality_score, is_active, review_status, indexed_at,
+                   doc_type, freshness_date, content_sha256
             FROM indexed_documents
             ORDER BY indexed_at DESC, source
             """
         ).fetchall()
+
+    def list_document_types(self) -> list[str]:
+        """Return bounded document-type choices used by retrieval controls."""
+        rows = self._connection.execute(
+            """
+            SELECT DISTINCT doc_type
+            FROM indexed_documents
+            WHERE doc_type IS NOT NULL AND doc_type <> ''
+            ORDER BY doc_type
+            LIMIT 100
+            """
+        ).fetchall()
+        return [str(row[0]) for row in rows]
 
     def delete_indexed_document(self, source: str) -> None:
         """Remove the indexed-state record for ``source``."""
@@ -458,6 +520,25 @@ class ChunkStore:
                     [embedding_model],
                 )
 
+    def _validate_or_record_quality_gate_version(self) -> None:
+        version = "1"
+        row = self._connection.execute(
+            "SELECT value FROM rag_metadata WHERE key = 'quality_gate_version'"
+        ).fetchone()
+        if row is None:
+            self._connection.execute(
+                "INSERT INTO rag_metadata (key, value) VALUES ('quality_gate_version', ?)",
+                [version],
+            )
+            return
+        if str(row[0]) != version:
+            self.close()
+            raise ValueError(
+                f"Existing DuckDB data uses quality gate version {row[0]!r}, "
+                f"but this run expects {version!r}. Rebuild the database with "
+                "`duckdb-knowledge-base rebuild --yes`."
+            )
+
     def create_vector_index(self) -> None:
         self._connection.execute(
             """
@@ -574,9 +655,10 @@ class ChunkStore:
                     INSERT INTO indexed_documents (
                         source, sha256_hash, mtime_ns, file_size, chunk_count,
                         backend, agent_profile, agent_rationale, ingestion_ms,
-                        quality_reasons, quality_score, is_active, review_status
+                        quality_reasons, quality_score, is_active, review_status,
+                        doc_type, freshness_date, content_sha256
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (source) DO UPDATE SET
                         sha256_hash = excluded.sha256_hash,
                         mtime_ns = excluded.mtime_ns,
@@ -590,6 +672,9 @@ class ChunkStore:
                         quality_score = excluded.quality_score,
                         is_active = excluded.is_active,
                         review_status = excluded.review_status,
+                        doc_type = excluded.doc_type,
+                        freshness_date = excluded.freshness_date,
+                        content_sha256 = excluded.content_sha256,
                         indexed_at = now();
                     """,
                     [
@@ -606,6 +691,9 @@ class ChunkStore:
                         metadata.get("quality_score", 1.0),
                         metadata.get("is_active", True),
                         metadata.get("review_status", "APPROVED"),
+                        metadata.get("doc_type", "general"),
+                        metadata.get("freshness_date"),
+                        metadata.get("content_sha256"),
                     ],
                 )
         except BaseException:
@@ -621,14 +709,24 @@ class ChunkStore:
         ).fetchone()
         return int(chunk_count), int(source_count)
 
-    def search(self, query: str, query_embedding: list[float], top_k: int) -> list[SearchResult]:
+    def search(
+        self,
+        query: str,
+        query_embedding: list[float],
+        top_k: int,
+        filters: RetrievalFilter | None = None,
+    ) -> list[SearchResult]:
         return [
             (result.source, result.content, result.score)
-            for result in self.search_with_ids(query, query_embedding, top_k)
+            for result in self.search_with_ids(query, query_embedding, top_k, filters)
         ]
 
     def search_with_ids(
-        self, query: str, query_embedding: list[float], top_k: int
+        self,
+        query: str,
+        query_embedding: list[float],
+        top_k: int,
+        filters: RetrievalFilter | None = None,
     ) -> list[ChunkSearchResult]:
         if len(query_embedding) != self._embedding_dimensions:
             raise ValueError(f"Query embedding must have {self._embedding_dimensions} dimensions")
@@ -637,6 +735,26 @@ class ChunkStore:
             raise RuntimeError(
                 "No documents are indexed. Run `duckdb-knowledge-base ingest` first."
             )
+
+        active_filters = filters or RetrievalFilter()
+        doc_type_placeholders = ", ".join("?" for _ in active_filters.doc_types)
+        doc_type_predicate = (
+            f"AND d.doc_type IN ({doc_type_placeholders})" if doc_type_placeholders else ""
+        )
+        eligibility_sql = f"""
+            d.source IS NULL OR (
+                (? OR d.is_active = TRUE)
+                AND (? OR d.review_status <> 'NEEDS_REVIEW')
+                AND d.quality_score >= ?
+                {doc_type_predicate}
+            )
+        """
+        eligibility_parameters = [
+            active_filters.include_inactive,
+            active_filters.include_inactive,
+            active_filters.min_quality,
+            *active_filters.doc_types,
+        ]
 
         rows = self._connection.execute(
             f"""
@@ -652,7 +770,7 @@ class ChunkStore:
                 FROM chunks AS c
                 LEFT JOIN indexed_documents AS d
                   ON d.source = c.source
-                WHERE d.source IS NULL OR d.is_active = TRUE
+                WHERE {eligibility_sql}
             ),
             vector_candidates AS (
                 SELECT
@@ -677,7 +795,7 @@ class ChunkStore:
                 FROM chunks AS c
                 LEFT JOIN indexed_documents AS d
                   ON d.source = c.source
-                WHERE d.source IS NULL OR d.is_active = TRUE
+                WHERE {eligibility_sql}
             ),
             keyword_candidates AS (
                 SELECT
@@ -716,15 +834,22 @@ class ChunkStore:
                 COALESCE(1.0 / (60.0 + vec_rank), 0.0)
                     + COALESCE(1.0 / (60.0 + kw_rank), 0.0) AS score
             FROM deduplicated
+            WHERE (
+                COALESCE(1.0 / (60.0 + vec_rank), 0.0)
+                + COALESCE(1.0 / (60.0 + kw_rank), 0.0)
+            ) >= ?
             ORDER BY score DESC
             LIMIT ?;
             """,
             [
                 query_embedding,
                 query_embedding,
+                *eligibility_parameters,
                 top_k * self._retrieval_candidate_multiplier,
                 query,
+                *eligibility_parameters,
                 top_k * self._retrieval_candidate_multiplier,
+                self._rrf_min_score,
                 top_k,
             ],
         ).fetchall()
@@ -744,9 +869,13 @@ class ChunkRetrieverAdapter:
         self._store = store
 
     def search_with_ids(
-        self, query: str, query_embedding: list[float], top_k: int
+        self,
+        query: str,
+        query_embedding: list[float],
+        top_k: int,
+        filters: RetrievalFilter | None = None,
     ) -> list[ChunkSearchResult]:
-        return self._store.search_with_ids(query, query_embedding, top_k)
+        return self._store.search_with_ids(query, query_embedding, top_k, filters)
 
 
 class ChunkWriterAdapter:

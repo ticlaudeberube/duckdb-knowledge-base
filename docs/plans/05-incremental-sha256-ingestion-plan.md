@@ -9,8 +9,11 @@
 NEW/MODIFIED/UNCHANGED/DELETED classification, `--force`, `--verify-hashes`,
 `--keep-missing`, `status`, and Added/Updated/Skipped/Deleted summaries exist.
 Chunk and metadata replacement now occurs in the same folder transaction;
-concurrent source changes are detected and preserve existing chunks. Benchmark
-evidence remains pending.
+concurrent source changes are detected and preserve existing chunks. A
+2026-12-08 isolated copy of the real 16-document index completed an unchanged
+ingest in 10.06 seconds with 0 added, 0 updated, 16 skipped, and no Ollama
+parse/embed requests. That captures the fast path; a repeatable before/after
+latency baseline for CI remains pending.
 
 ---
 

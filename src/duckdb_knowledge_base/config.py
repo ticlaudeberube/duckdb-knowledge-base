@@ -68,6 +68,16 @@ def _float_from_env(name: str, default: str) -> float:
         raise ValueError(f"{name} must be a number") from error
 
 
+def _optional_float_from_env(name: str) -> float | None:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return float(raw)
+    except ValueError as error:
+        raise ValueError(f"{name} must be a number") from error
+
+
 def _string_list_from_env(name: str, default: str) -> tuple[str, ...]:
     raw = os.getenv(name, default)
     values = tuple(dict.fromkeys(value.strip() for value in raw.split(",") if value.strip()))
@@ -94,6 +104,7 @@ class Settings:
     chunk_overlap: int
     embedding_batch_size: int
     retrieval_candidate_multiplier: int
+    rrf_min_score: float
     prompt_min_chars: int
     prompt_chars_per_token: int
     rewrite_enabled: bool
@@ -111,6 +122,15 @@ class Settings:
     ocr_languages: tuple[str, ...]
     table_mode: str
     vision_model: str
+    metadata_filter_enabled: bool
+    default_min_query_quality: float
+    cache_enabled: bool
+    cache_similarity_threshold: float
+    cache_max_entries: int
+    rerank_enabled: bool
+    rerank_model: str
+    rerank_top_n: int
+    rerank_min_score: float | None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -130,6 +150,9 @@ class Settings:
             "RAG_RETRIEVAL_CANDIDATE_MULTIPLIER",
             "4",
         )
+        rrf_min_score = _float_from_env("RAG_RRF_MIN_SCORE", "0")
+        if rrf_min_score < 0.0:
+            raise ValueError("RAG_RRF_MIN_SCORE must be non-negative")
         prompt_min_chars = _positive_int_from_env("RAG_PROMPT_MIN_CHARS", "512")
         prompt_chars_per_token = _positive_int_from_env("RAG_PROMPT_CHARS_PER_TOKEN", "4")
         rewrite_enabled = _bool_from_env("RAG_REWRITE_ENABLED", "false")
@@ -164,6 +187,27 @@ class Settings:
         vision_model = os.getenv("OLLAMA_VISION_MODEL", "qwen3-vl:2b").strip()
         if not vision_model:
             raise ValueError("OLLAMA_VISION_MODEL must not be empty")
+        metadata_filter_enabled = _bool_from_env("RAG_METADATA_FILTER_ENABLED", "false")
+        default_min_query_quality = _float_from_env("RAG_DEFAULT_MIN_QUERY_QUALITY", "0")
+        if not 0.0 <= default_min_query_quality <= 1.0:
+            raise ValueError("RAG_DEFAULT_MIN_QUERY_QUALITY must be between 0.0 and 1.0")
+        cache_enabled = _bool_from_env("RAG_CACHE_ENABLED", "false")
+        cache_similarity_threshold = _float_from_env(
+            "RAG_CACHE_SIMILARITY_THRESHOLD",
+            "0.96",
+        )
+        if not 0.0 <= cache_similarity_threshold <= 1.0:
+            raise ValueError("RAG_CACHE_SIMILARITY_THRESHOLD must be between 0.0 and 1.0")
+        cache_max_entries = _positive_int_from_env("RAG_CACHE_MAX_ENTRIES", "500")
+        rerank_enabled = _bool_from_env("RAG_RERANK_ENABLED", "false")
+        rerank_model = os.getenv(
+            "RAG_RERANK_MODEL",
+            "Xenova/ms-marco-MiniLM-L-6-v2",
+        ).strip()
+        if not rerank_model:
+            raise ValueError("RAG_RERANK_MODEL must not be empty")
+        rerank_top_n = _positive_int_from_env("RAG_RERANK_TOP_N", "24")
+        rerank_min_score = _optional_float_from_env("RAG_RERANK_MIN_SCORE")
 
         memory_limit = os.getenv("DUCKDB_MEMORY_LIMIT", "4GB")
         if not MEMORY_LIMIT_PATTERN.fullmatch(memory_limit):
@@ -189,6 +233,7 @@ class Settings:
             chunk_overlap=chunk_overlap,
             embedding_batch_size=embedding_batch_size,
             retrieval_candidate_multiplier=retrieval_candidate_multiplier,
+            rrf_min_score=rrf_min_score,
             prompt_min_chars=prompt_min_chars,
             prompt_chars_per_token=prompt_chars_per_token,
             rewrite_enabled=rewrite_enabled,
@@ -206,4 +251,13 @@ class Settings:
             ocr_languages=ocr_languages,
             table_mode=table_mode,
             vision_model=vision_model,
+            metadata_filter_enabled=metadata_filter_enabled,
+            default_min_query_quality=default_min_query_quality,
+            cache_enabled=cache_enabled,
+            cache_similarity_threshold=cache_similarity_threshold,
+            cache_max_entries=cache_max_entries,
+            rerank_enabled=rerank_enabled,
+            rerank_model=rerank_model,
+            rerank_top_n=rerank_top_n,
+            rerank_min_score=rerank_min_score,
         )

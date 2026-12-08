@@ -34,9 +34,9 @@ the file's position in the documentation hierarchy, not the delivery order.
   — **partially delivered** (`indexed_documents` foundation exists; true
   incremental behavior pending).
 - [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md) —
-  **planned** DuckDB-native cache with corpus-version invalidation.
+  **implemented, gated** DuckDB-native cache with corpus-version invalidation.
 - [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
-  — **planned** CPU-friendly rerank stage after hybrid retrieval.
+  — **implemented, gated** CPU-friendly rerank stage after hybrid retrieval.
 - [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
   — **planned** small search children mapped to bounded parent context.
 - [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
@@ -56,5 +56,5 @@ the file's position in the documentation hierarchy, not the delivery order.
   — **partially delivered** (buffers, profiling metadata, and telemetry exist;
   chunker integration and audit remain pending).
 - [Plan 15: Metadata filtering, contextual summaries, and quality gate](./plans/15-metadata-contextual-quality-gate-plan.md)
-  — **partially delivered** (deterministic scoring/quarantine exists; filtering,
-  summaries, and audit actions remain pending).
+  — **partially delivered** (deterministic scoring/quarantine and gated metadata
+  filtering exist; contextual summaries remain pending).

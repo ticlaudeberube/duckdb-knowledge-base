@@ -4,6 +4,7 @@ from duckdb_knowledge_base.store import (
     ChunkRetrieverAdapter,
     ChunkStore,
     ChunkWriterAdapter,
+    RetrievalFilter,
 )
 
 
@@ -101,6 +102,61 @@ def test_rrf_scores_chunks_from_both_candidate_lists(tmp_path: Path) -> None:
     assert len(results) == 1
     assert results[0].source == "both.pdf"
     assert results[0].score > 0
+
+
+def test_rrf_threshold_preserves_only_multi_list_evidence(tmp_path: Path) -> None:
+    database_path = tmp_path / "rrf-threshold.duckdb"
+    with ChunkStore(
+        database_path,
+        embedding_dimensions=3,
+        memory_limit="1GB",
+        rrf_min_score=0.02,
+    ) as store:
+        with store.replace_source("both.pdf"):
+            store.insert_chunks([("both.pdf", "A rare keyword: quokka passage", [1.0, 0.0, 0.0])])
+        store.refresh_fts_index()
+
+        results = store.search_with_ids("quokka", [1.0, 0.0, 0.0], top_k=2)
+
+    assert [result.source for result in results] == ["both.pdf"]
+
+
+def test_search_applies_document_type_and_quality_filters(tmp_path: Path) -> None:
+    database_path = tmp_path / "metadata-filter.duckdb"
+    vector = [1.0, 0.0, 0.0]
+    with ChunkStore(database_path, embedding_dimensions=3, memory_limit="1GB") as store:
+        with store.replace_source("guide.pdf"):
+            store.insert_chunks([("guide.pdf", "Approved guide", vector)])
+        with store.replace_source("notes.txt"):
+            store.insert_chunks([("notes.txt", "Low quality notes", vector)])
+        store.record_indexed_document(
+            source="guide.pdf",
+            sha256_hash="guide",
+            mtime_ns=1,
+            file_size=1,
+            chunk_count=1,
+            quality_score=0.95,
+            doc_type="pdf",
+        )
+        store.record_indexed_document(
+            source="notes.txt",
+            sha256_hash="notes",
+            mtime_ns=1,
+            file_size=1,
+            chunk_count=1,
+            quality_score=0.4,
+            doc_type="txt",
+        )
+        store.refresh_fts_index()
+
+        results = store.search_with_ids(
+            "guide",
+            vector,
+            top_k=5,
+            filters=RetrievalFilter(doc_types=("pdf",), min_quality=0.8),
+        )
+
+    assert [result.source for result in results] == ["guide.pdf"]
 
 
 def test_source_replacement_rolls_back_on_error(tmp_path: Path) -> None:

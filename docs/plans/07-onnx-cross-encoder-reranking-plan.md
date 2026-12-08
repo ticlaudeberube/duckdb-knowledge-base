@@ -3,6 +3,15 @@
 **Target Repository:** `duckdb-knowledge-base`  
 **Goal:** Improve answer precision and reduce hallucinations in `qwen2.5:3b` (4K context limit) by reranking hybrid HNSW + BM25 candidates with a fast, CPU-friendly local ONNX cross-encoder.
 
+## Current Status Snapshot
+
+Implemented behind `RAG_RERANK_ENABLED=false`. `FastEmbedReranker` lazily loads
+the configured ONNX model, reranks the broad candidate pool, applies an
+optional score threshold, and exposes `rerank_ms` telemetry. The `rerank`
+optional dependency is installed by Docker and by
+`uv sync --extra rerank` on direct hosts. Activation remains gated on A/B
+quality and latency evidence.
+
 ---
 
 ## 1. Architecture & Design Principles

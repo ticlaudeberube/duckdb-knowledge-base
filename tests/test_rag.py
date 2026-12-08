@@ -669,3 +669,105 @@ def test_multi_hop_does_not_repeat_the_rewritten_initial_query():
 
     assert retriever.calls == ["employee count of Example Corp"]
     assert answer.follow_up_query is None
+
+
+def test_pipeline_returns_cached_answer_without_retrieval_or_generation():
+    class FakeEmbedder:
+        def embed_query(self, _query):
+            return [1.0, 0.0, 0.0]
+
+    class FailRetriever:
+        def search_with_ids(self, *_args):
+            raise AssertionError("cache hit must skip retrieval")
+
+    class FailGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            raise AssertionError("cache hit must skip answer generation")
+
+    class FakeCache:
+        def corpus_version(self):
+            return "version"
+
+        def lookup(self, **_kwargs):
+            return SimpleNamespace(
+                text="Cached answer",
+                sources=["/docs/cached.pdf"],
+                chunk_ids=[12],
+            )
+
+        def store(self, **_kwargs):
+            raise AssertionError("cache hits must not be stored again")
+
+    settings = SimpleNamespace(
+        top_k=6,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        chat_model="chat-model",
+        multi_hop_enabled=False,
+        max_hops=1,
+    )
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=FailRetriever(),
+        query_embedder=FakeEmbedder(),
+        answer_generator=FailGenerator(),
+        query_cache=FakeCache(),
+    )
+
+    answer = pipeline.ask("Question")
+
+    assert answer.text == "Cached answer"
+    assert answer.cached is True
+    assert answer.telemetry["counters"]["cache_hit"] is True
+
+
+def test_pipeline_reranks_broad_candidate_pool():
+    class FakeEmbedder:
+        def embed_query(self, _query):
+            return [1.0, 0.0, 0.0]
+
+    class FakeRetriever:
+        def __init__(self):
+            self.requested_top_k = 0
+
+        def search_with_ids(self, _query, _embedding, top_k):
+            self.requested_top_k = top_k
+            return [
+                ChunkSearchResult(1, "/docs/one.pdf", "one", 0.9),
+                ChunkSearchResult(2, "/docs/two.pdf", "two", 0.8),
+            ]
+
+    class FakeGenerator:
+        def generate_answer(self, *_args, **_kwargs):
+            return "answer"
+
+    class FakeReranker:
+        def rerank(self, _query, results, top_k):
+            return list(reversed(results))[:top_k]
+
+    settings = SimpleNamespace(
+        top_k=1,
+        rerank_top_n=24,
+        context_length=4096,
+        max_output_tokens=512,
+        prompt_min_chars=512,
+        prompt_chars_per_token=4,
+        multi_hop_enabled=False,
+        max_hops=1,
+    )
+    retriever = FakeRetriever()
+    pipeline = RAGPipeline(
+        settings=settings,
+        retriever=retriever,
+        query_embedder=FakeEmbedder(),
+        answer_generator=FakeGenerator(),
+        reranker=FakeReranker(),
+    )
+
+    answer = pipeline.ask("Question")
+
+    assert retriever.requested_top_k == 24
+    assert answer.chunk_ids == [2]
+    assert "rerank_ms" in answer.telemetry["stage_ms"]

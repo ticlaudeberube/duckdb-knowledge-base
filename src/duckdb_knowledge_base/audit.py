@@ -34,6 +34,7 @@ class DocumentAuditRow:
     ingestion_ms: int
     quality_reasons: str
     indexed_at: Any
+    doc_type: str
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,7 @@ class IngestionAudit:
                 is_active=bool(row[11]),
                 review_status=str(row[12]),
                 indexed_at=row[13],
+                doc_type=str(row[14]) if row[14] is not None else "general",
             )
             for row in self._store.list_indexed_documents()
         ]

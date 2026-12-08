@@ -98,3 +98,17 @@ def test_status_parser() -> None:
     args = parser.parse_args(["status"])
 
     assert args.command == "status"
+
+
+def test_ask_and_chat_parser_accept_cache_bypass() -> None:
+    parser = build_parser()
+
+    assert parser.parse_args(["ask", "question", "--no-cache"]).no_cache is True
+    assert parser.parse_args(["chat", "--no-cache"]).no_cache is True
+
+
+def test_cache_clear_parser() -> None:
+    args = build_parser().parse_args(["cache", "clear"])
+
+    assert args.command == "cache"
+    assert args.cache_command == "clear"

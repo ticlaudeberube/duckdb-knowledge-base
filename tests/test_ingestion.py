@@ -230,6 +230,84 @@ def test_ingest_folder_skips_unchanged_document(tmp_path):
     assert telemetry.counters["unchanged_count"] == 1
 
 
+def test_buffer_edit_reindexes_without_reextracting_source(tmp_path):
+    documents = tmp_path / "documents"
+    documents.mkdir()
+    document = documents / "document.txt"
+    document.write_text("Source text", encoding="utf-8")
+    buffer = tmp_path / "markdown" / "document.md"
+    buffer.parent.mkdir()
+    buffer.write_text("Original buffer text", encoding="utf-8")
+
+    class FakeEmbedder:
+        def __init__(self):
+            self.calls = 0
+
+        def embed_documents(self, texts):
+            self.calls += 1
+            return [[0.1, 0.2] for _ in texts]
+
+    class FailIfExtracted:
+        def extract(self, filepath):
+            raise AssertionError(f"buffer-backed ingest extracted source: {filepath}")
+
+    settings = SimpleNamespace(
+        ollama_host="http://localhost:11434",
+        embedding_model="test",
+        embedding_dimensions=2,
+        embedding_batch_size=64,
+        chunk_size=1000,
+        chunk_overlap=150,
+        markdown_buffer_enabled=True,
+        extract_backend="pymupdf",
+        agent_mode="heuristic",
+        quality_gate_enabled=False,
+        quality_gate_min_score=0.75,
+        ocr_languages=("fr-FR", "en-US"),
+        table_mode="accurate",
+        vision_model="vision-test",
+    )
+    embedder = FakeEmbedder()
+    with ChunkStore(
+        tmp_path / "rag.duckdb",
+        embedding_dimensions=2,
+        memory_limit="1GB",
+        embedding_model="test",
+    ) as store:
+        store.record_extraction(
+            source=str(document.resolve()),
+            backend="pymupdf",
+            md_path=str(buffer),
+            source_sha256=ingestion.compute_file_sha256(document),
+            source_mtime_ns=document.stat().st_mtime_ns,
+            md_sha256=ingestion.compute_file_sha256(buffer),
+            table_count=0,
+            extraction_ms=0,
+        )
+        first = ingestion.ingest_folder(
+            documents,
+            settings,
+            store,
+            document_embedder=embedder,
+            document_extractor=FailIfExtracted(),
+        )
+        buffer.write_text("Manually corrected buffer text", encoding="utf-8")
+        telemetry = RunTelemetry()
+        second = ingestion.ingest_folder(
+            documents,
+            settings,
+            store,
+            document_embedder=embedder,
+            document_extractor=FailIfExtracted(),
+            telemetry=telemetry,
+        )
+
+    assert first == 1
+    assert second == 1
+    assert embedder.calls == 2
+    assert telemetry.counters["modified_count"] == 1
+
+
 def test_ingest_folder_accepts_injected_document_extractor(monkeypatch, tmp_path):
     document = tmp_path / "document.pdf"
     document.touch()

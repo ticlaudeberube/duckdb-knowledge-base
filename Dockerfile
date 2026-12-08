@@ -9,10 +9,10 @@ ENV UV_COMPILE_BYTECODE=1 \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --extra docling --no-install-project
+RUN uv sync --frozen --no-dev --extra docling --extra rerank --no-install-project
 
 COPY README.md ./
 COPY src ./src
-RUN uv sync --frozen --no-dev --extra docling
+RUN uv sync --frozen --no-dev --extra docling --extra rerank
 
 ENTRYPOINT ["duckdb-knowledge-base"]

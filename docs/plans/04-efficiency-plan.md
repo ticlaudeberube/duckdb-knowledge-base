@@ -8,7 +8,9 @@
 ## Current Status Snapshot
 
 - **Already implemented:** batched document embedding, Nomic task prefixes, staged source replacement, source reconciliation, shared DuckDB connections, hybrid vector/BM25 retrieval, character-budgeted prompts, `ChunkStore.stats()`, and consolidation of ingestion onto `DocumentEmbedder.embed_documents()`.
-- **Still needed:** true incremental ingestion metadata and skipped reprocessing, embedding adapter boundary tests, RRF plus a measurable relevance threshold, answer streaming, and CLI diagnostics.
+- **Still needed:** measured relevance thresholds, answer streaming, and CLI
+  diagnostics. Incremental indexing, embedding boundary coverage, RRF, and
+  strict pipeline prompt budgeting are implemented.
 - **Planning rule:** Do not rebuild or rename APIs that already exist. Rename configuration only when adding backward-compatible aliases is necessary.
 
 ## Phase 1: SHA-256 Incremental Ingestion & Pruning
@@ -55,10 +57,9 @@
     folder-replacement and legacy paths.
   - `OllamaDocumentEmbedder` is the single Ollama document adapter and normalizes
     count and dimension validation at that boundary.
-- [ ] **2.4 Offline Tests (`pytest-testing-standards`)**
-  - Add fake-provider tests for empty input, exact batch boundaries, one-over
-    boundaries, and provider output/count mismatch. The current tests cover
-    cross-file batching and injection, but not all adapter edge cases.
+- [x] **2.4 Offline Tests (`pytest-testing-standards`)**
+  - Fake-provider coverage now exercises empty input, exact and overflow
+    batches, provider count mismatch, wrong dimensions, and non-finite values.
 
 ---
 
@@ -72,10 +73,11 @@
   - Deduplicate chunks by stable chunk ID before scoring. The current query already deduplicates with `GROUP BY id, source, content`, so keep that and add rank assignment per branch.
   - Make the RRF constant configurable only if evaluation shows tuning is useful; default to `60`.
 - [ ] **3.2 Relevance Threshold & Token Budget Cap**
-  - Add `RAG_RRF_MIN_SCORE` and filter results after fusion, if the evaluation baseline supports an effective default.
+  - `RAG_RRF_MIN_SCORE` and strict post-fusion filtering are implemented; the
+    default remains `0` until the evaluation baseline supports a higher value.
   - Preserve the existing `RAG_PROMPT_MIN_CHARS` and `RAG_PROMPT_CHARS_PER_TOKEN` settings, but move context assembly and strict truncation into one RAG prompt-budget helper.
   - Account for system prefix, question, history, context, and `OLLAMA_NUM_PREDICT` so the prompt stays within `OLLAMA_NUM_CTX`.
-- [ ] **3.3 Offline Tests (`pytest-testing-standards`)**
+- [x] **3.3 Offline Tests (`pytest-testing-standards`)**
   - Add deterministic RRF ranking, deduplication, one-list-only, threshold, and tight-budget tests.
   - Run the live evaluation corpus before and after the change and keep the change only if recall/source grounding improves or does not regress.
 

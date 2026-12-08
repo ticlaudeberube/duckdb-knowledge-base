@@ -1,8 +1,10 @@
+import hashlib
 import logging
 import tempfile
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
@@ -836,6 +838,10 @@ def _record_document_state(
         review_status=review_status,
         ingestion_ms=ingestion_ms,
         quality_reasons=quality_reasons,
+        doc_type=Path(filepath).suffix.lower().lstrip(".") or "general",
+        freshness_date=datetime.fromtimestamp(filepath.stat().st_mtime, UTC)
+        if filepath.exists()
+        else None,
     )
 
 
@@ -855,6 +861,7 @@ def _document_metadata(
     chunk_count: int,
     ingestion_ms: int,
     quality_reasons: str = "",
+    content_sha256: str | None = None,
 ) -> dict[str, object]:
     stat = filepath.stat()
     return {
@@ -870,6 +877,9 @@ def _document_metadata(
         "quality_score": quality_score,
         "is_active": review_status == "APPROVED",
         "review_status": review_status,
+        "doc_type": filepath.suffix.lower().lstrip(".") or "general",
+        "freshness_date": datetime.fromtimestamp(filepath.stat().st_mtime, UTC),
+        "content_sha256": content_sha256,
     }
 
 
@@ -955,9 +965,27 @@ def ingest_folder(
                 existing = store.get_indexed_document(source)
                 if existing is not None:
                     stat = filepath.stat()
+                    buffer_current = True
+                    if use_buffer:
+                        extraction = store.get_extraction(source, backend.value)
+                        if extraction is None:
+                            buffer_current = False
+                        else:
+                            md_path = Path(str(extraction[2]))
+                            try:
+                                indexed_content_hash = (
+                                    str(existing[16]) if len(existing) > 16 else ""
+                                )
+                                buffer_current = (
+                                    md_path.is_file()
+                                    and indexed_content_hash == compute_file_sha256(md_path)
+                                )
+                            except OSError:
+                                buffer_current = False
                     if (
                         int(existing[2]) == stat.st_mtime_ns
                         and int(existing[3]) == stat.st_size
+                        and buffer_current
                         and (not verify_hashes or str(existing[1]) == compute_file_sha256(filepath))
                     ):
                         unchanged_sources.add(source)
@@ -1002,6 +1030,7 @@ def ingest_folder(
                     chunk_count=0,
                     ingestion_ms=int((time.perf_counter() - document_started) * 1000),
                     quality_reasons="No text extracted",
+                    content_sha256=hashlib.sha256(b"").hexdigest(),
                 )
                 LOGGER.warning("No text found; removing stale chunks for %s", filepath)
                 continue
@@ -1027,6 +1056,7 @@ def ingest_folder(
                     chunk_count=0,
                     ingestion_ms=int((time.perf_counter() - document_started) * 1000),
                     quality_reasons="; ".join(quality.reasons),
+                    content_sha256=hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
                 )
                 empty_sources.add(source)
                 continue
@@ -1055,6 +1085,7 @@ def ingest_folder(
                     agent_rationale=profile.rationale,
                     chunk_count=len(chunks),
                     ingestion_ms=int((time.perf_counter() - document_started) * 1000),
+                    content_sha256=hashlib.sha256(markdown.encode("utf-8")).hexdigest(),
                 )
             else:
                 empty_sources.add(source)

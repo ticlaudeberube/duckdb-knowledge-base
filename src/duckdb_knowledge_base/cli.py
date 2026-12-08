@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from duckdb_knowledge_base.benchmark_diff import format_diff_markdown
+from duckdb_knowledge_base.cache import DuckDBSemanticCache
 from duckdb_knowledge_base.config import Settings
 from duckdb_knowledge_base.conversation import ConversationStore
 from duckdb_knowledge_base.database import open_database
@@ -97,11 +98,21 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser = commands.add_parser("ask", help="Ask a question about indexed documents")
     ask_parser.add_argument("question")
     ask_parser.add_argument("--top-k", type=int)
+    ask_parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Bypass semantic cache lookup and writes for this question",
+    )
 
     chat_parser = commands.add_parser("chat", help="Start or continue a persisted chat")
     chat_parser.add_argument("--session", dest="session_id")
     chat_parser.add_argument("--new", action="store_true", help="Create a new chat session")
     chat_parser.add_argument("--top-k", type=int)
+    chat_parser.add_argument("--no-cache", action="store_true", help="Bypass semantic caching")
+
+    cache_parser = commands.add_parser("cache", help="Manage semantic query cache entries")
+    cache_commands = cache_parser.add_subparsers(dest="cache_command", required=True)
+    cache_commands.add_parser("clear", help="Delete every cached answer")
 
     rebuild_parser = commands.add_parser(
         "rebuild",
@@ -180,6 +191,7 @@ def _record_evaluation_report(
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         store.record_evaluation_run(report, str(corpus.resolve()))
@@ -220,6 +232,7 @@ def _run_extraction(settings: Settings, folder: Path, force: bool) -> None:
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
     ):
         extracted, skipped, failed = extract_documents(
@@ -286,6 +299,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 settings.retrieval_candidate_multiplier,
                 settings.embedding_model,
                 connection=connection,
+                rrf_min_score=settings.rrf_min_score,
             ) as store,
         ):
             if args.command == "evaluate-multi-hop":
@@ -426,6 +440,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             settings.retrieval_candidate_multiplier,
             settings.embedding_model,
             connection=connection,
+            rrf_min_score=settings.rrf_min_score,
         ) as store,
         ConversationStore(
             settings.database_path,
@@ -450,6 +465,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                         conversations,
                         store,
                         args.top_k or settings.top_k,
+                        use_cache=not args.no_cache,
                     )
                     print(f"Assistant: {answer.text}")
                     if answer.sources:
@@ -499,10 +515,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                         f"- {source} | {chunk_count} chunks | "
                         f"{file_size} bytes | {status} | {active}"
                     )
+        elif args.command == "cache":
+            cache = DuckDBSemanticCache(
+                store,
+                similarity_threshold=settings.cache_similarity_threshold,
+                max_entries=settings.cache_max_entries,
+            )
+            if args.cache_command == "clear":
+                print(f"Cleared {cache.clear()} cached answers.")
         else:
             answer = create_rag_pipeline(settings, store).ask(
                 args.question,
                 args.top_k or settings.top_k,
+                use_cache=not args.no_cache,
             )
             print(answer.text)
             if answer.sources:

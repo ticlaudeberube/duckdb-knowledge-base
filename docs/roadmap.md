@@ -79,7 +79,10 @@ The following current boundaries must not be represented as completed behavior:
   malformed provider results;
 - deterministic reciprocal-rank fusion is implemented; a data-backed relevance threshold remains pending;
 - source-eligibility metadata filtering and trustworthy `is_active` lifecycle
-  support;
+  support is implemented behind `RAG_METADATA_FILTER_ENABLED`;
+- DuckDB semantic query caching is implemented behind `RAG_CACHE_ENABLED`;
+- lazy local ONNX cross-encoder reranking is implemented behind
+  `RAG_RERANK_ENABLED`;
 - answer streaming and Streamlit incremental rendering;
 - read-only `stats`/`doctor` diagnostics and the extraction/quality audit view;
 - preserve and benchmark scanned-PDF and Docker-image extraction quality;
@@ -102,6 +105,8 @@ the documentation hierarchy, not the delivery order.
 | :--- | :--- | :--- |
 | [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter, incremental unchanged-source fast path, embedding boundary validation, deterministic RRF | Relevance threshold, streaming, diagnostics |
 | [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | Classification, hash/mtime skipping, force/verify-hashes/keep-missing, deletion sync, `status` summary, atomic chunk/metadata replacement | Benchmark evidence |
+| [06](./plans/06-semantic-query-cache-plan.md) — semantic query cache | Corpus-version invalidation, semantic lookup, LRU cap, filter/config isolation, CLI/UI controls | Measured activation |
+| [07](./plans/07-onnx-cross-encoder-reranking-plan.md) — ONNX reranking | Lazy `fastembed` reranker, broad candidate retrieval, score threshold, telemetry and offline tests | Model-quality and latency evidence |
 | [12](./plans/12-structure-aware-chunker-plan.md) — structure-aware chunker | `StructuralBlock`, heading/table helpers, and table splitting | Strategy setting, ingestion integration, metadata columns, measured rollout |
 | [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry, OCR/vision routing, Audit & Quality tab with chunk/extraction metrics | `ingestion_ms`, strategy metadata, chunker integration, benchmarks |
 | [15](./plans/15-metadata-contextual-quality-gate-plan.md) — metadata/quality | Governance columns, deterministic quarantine, trustworthy `is_active`, quarantine reasons, extraction-quality audit, re-ingestion action | Metadata filtering UI, contextual summaries, benchmarks |
@@ -112,9 +117,11 @@ the documentation hierarchy, not the delivery order.
    listed above.
 2. Deliver true incremental ingestion: plan 04 Phase 1 plus plan 05, while
    reconciling the plan 14 buffer lifecycle.
-3. Improve retrieval evidence: plan 04 RRF and plan 15 metadata filtering.
-4. Evaluate plan 06's semantic cache and plan 07's reranker only after the
-   filter and corpus baseline exist.
+3. Improve retrieval evidence: plan 04 RRF and plan 15 metadata filtering are
+   implemented and remain feature-gated pending benchmark comparison.
+4. Evaluate plan 06's semantic cache and plan 07's reranker against the
+   filtered corpus baseline; both implementations are complete and disabled by
+   default.
 5. Integrate structure and context: plan 12, plan 08, plan 14 §11.5, and plan
    15's optional summaries.
 6. Add streaming, audit, and diagnostics: plan 04 Phase 4, plan 14 §11.6, and

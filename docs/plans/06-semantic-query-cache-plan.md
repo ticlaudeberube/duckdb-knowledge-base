@@ -7,11 +7,16 @@
 
 ## Current Status Snapshot
 
-No semantic cache is implemented. The `indexed_documents` foundation exists,
-but it is not yet a reliable corpus-version ledger because metadata updates are
-not atomic with folder replacement and deleted-source rows are not reconciled.
-Complete plan 05's lifecycle behavior (or introduce an explicit atomic corpus
-version) before using the derivation below for invalidation.
+Implemented behind `RAG_CACHE_ENABLED=false`. The cache uses the shared DuckDB
+connection, semantic query vectors, a corpus fingerprint derived from indexed
+content and eligibility state, LRU eviction, and configuration/filter isolation.
+CLI and Streamlit bypass/clear controls are available. Activation remains gated
+on latency and quality comparison against the corpus baseline.
+
+On 2026-12-08, an isolated run against the real index reduced a repeated
+question from 350.45 seconds (local embed + chat) to 2.19 seconds (embed +
+cache lookup), with the chat request omitted on the second run. This is local
+latency evidence, not a substitute for corpus-wide answer-quality evaluation.
 
 ## 1. Architecture & Design Principles
 * **Reuse Existing Embeddings:** You already embed every user query via `nomic-embed-text` (`768` dims) for HNSW retrieval. Querying the cache costs `< 2ms` in DuckDB.

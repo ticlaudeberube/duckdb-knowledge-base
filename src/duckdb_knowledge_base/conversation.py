@@ -9,6 +9,7 @@ from typing import Protocol, Self
 import duckdb
 
 from duckdb_knowledge_base.protocols import ChatHistoryMessage
+from duckdb_knowledge_base.store import RetrievalFilter
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,9 @@ class ChatPipeline(Protocol):
         question: str,
         top_k: int | None = None,
         history: Sequence[ChatHistoryMessage] | None = None,
+        *,
+        filters: RetrievalFilter | None = None,
+        use_cache: bool = True,
     ): ...
 
 
@@ -265,6 +269,9 @@ class ChatService:
         question: str,
         top_k: int | None = None,
         history_turns: int = 4,
+        *,
+        filters: RetrievalFilter | None = None,
+        use_cache: bool = True,
     ):
         if not question.strip():
             raise ValueError("Question must not be empty")
@@ -279,7 +286,16 @@ class ChatService:
             question,
             turn_index=turn_index,
         )
-        answer = self._pipeline.ask(question, top_k, history)
+        if filters is None and use_cache:
+            answer = self._pipeline.ask(question, top_k, history)
+        else:
+            answer = self._pipeline.ask(
+                question,
+                top_k,
+                history,
+                filters=filters,
+                use_cache=use_cache,
+            )
         self._conversation_store.append_message(
             session_id,
             "assistant",

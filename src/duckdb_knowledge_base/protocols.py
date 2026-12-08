@@ -1,6 +1,11 @@
+from __future__ import annotations
+
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from duckdb_knowledge_base.store import ChunkSearchResult, RetrievalFilter
 
 
 class ChatHistoryMessage(Protocol):
@@ -10,8 +15,12 @@ class ChatHistoryMessage(Protocol):
 
 class ChunkRetriever(Protocol):
     def search_with_ids(
-        self, query: str, query_embedding: list[float], top_k: int
-    ) -> list["ChunkSearchResult"]: ...
+        self,
+        query: str,
+        query_embedding: list[float],
+        top_k: int,
+        filters: RetrievalFilter | None = None,
+    ) -> list[ChunkSearchResult]: ...
 
 
 class ChunkSearchResult(Protocol):
@@ -76,3 +85,41 @@ class EvidenceGapDetector(Protocol):
         history: Sequence[ChatHistoryMessage] | None,
         evidence: str,
     ) -> dict[str, object] | None: ...
+
+
+class PassageReranker(Protocol):
+    def rerank(
+        self,
+        query: str,
+        results: Sequence[ChunkSearchResult],
+        top_k: int,
+    ) -> list[ChunkSearchResult]: ...
+
+
+class QueryCache(Protocol):
+    def corpus_version(self) -> str: ...
+
+    def lookup(
+        self,
+        *,
+        query_text: str,
+        query_embedding: list[float],
+        corpus_version: str,
+        model_name: str,
+        top_k: int,
+        filter_key: str,
+    ): ...
+
+    def store(
+        self,
+        *,
+        query_text: str,
+        query_embedding: list[float],
+        corpus_version: str,
+        model_name: str,
+        top_k: int,
+        filter_key: str,
+        answer_text: str,
+        sources: Sequence[str],
+        chunk_ids: Sequence[int] | None,
+    ) -> None: ...

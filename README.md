@@ -210,6 +210,10 @@ uv run streamlit run src/duckdb_knowledge_base/app.py
 
 Re-running `ingest` skips unchanged sources by file size and mtime. Use
 `--verify-hashes` for SHA-256 verification or `--force` to reprocess every file.
+`status` lists the current per-document state; deleted sources are removed from
+the chunk and metadata tables unless `--keep-missing` is supplied. With
+Markdown-buffer indexing enabled, editing a buffer invalidates that document's
+indexed content and causes it to be re-chunked on the next `ingest` run.
 
 To persist a conversation:
 
@@ -240,6 +244,44 @@ disabled.
 `evaluate-chat` compares raw and history-contextualized queries with multi-hop
 disabled. Both use the same DuckDB index and report summary metrics, latency
 deltas, and per-case answers and retrieval diagnostics.
+
+### Metadata filters, cache, and reranking
+
+All three retrieval upgrades are feature-gated so existing benchmark baselines
+remain comparable:
+
+```bash
+RAG_METADATA_FILTER_ENABLED=true \
+RAG_DEFAULT_MIN_QUERY_QUALITY=0.75 \
+uv run duckdb-knowledge-base ask "What are the key findings?"
+
+RAG_CACHE_ENABLED=true \
+uv run duckdb-knowledge-base ask "What are the key findings?"
+
+uv run duckdb-knowledge-base cache clear
+uv run duckdb-knowledge-base ask "What are the key findings?" --no-cache
+```
+
+The semantic cache is keyed by query embedding, corpus version, answer model,
+retrieval configuration, top-K, and active metadata filter. Cache entries are
+invalidated when indexed document hashes or eligibility metadata change.
+
+The optional ONNX reranker uses `fastembed` and loads its model on the first
+enabled request:
+
+```bash
+uv sync --extra rerank
+RAG_RERANK_ENABLED=true \
+RAG_RERANK_MODEL=Xenova/ms-marco-MiniLM-L-6-v2 \
+uv run duckdb-knowledge-base evaluate-multi-hop \
+  --corpus docs/evaluations/multi-hop-corpus.json \
+  --output benchmarks/rerank-candidate.json
+```
+
+Docker installs the `rerank` extra. Streamlit exposes document-type,
+inactive-source, and cache-bypass controls when their feature flags are
+enabled. Keep `RAG_RRF_MIN_SCORE=0` and `RAG_RERANK_MIN_SCORE` empty until
+evaluation evidence establishes useful thresholds for the corpus.
 
 ### Extraction backends and Markdown buffers
 
