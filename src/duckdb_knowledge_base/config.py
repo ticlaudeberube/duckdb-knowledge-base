@@ -155,7 +155,7 @@ class Settings:
         if not 0.0 <= quality_gate_min_score <= 1.0:
             raise ValueError("RAG_QUALITY_GATE_MIN_SCORE must be between 0.0 and 1.0")
         quality_gate_enabled = _bool_from_env("RAG_QUALITY_GATE_ENABLED", "false")
-        ocr_languages = _string_list_from_env("RAG_OCR_LANGUAGES", "fr,en")
+        ocr_languages = _string_list_from_env("RAG_OCR_LANGUAGES", "fr-FR,en-US")
         table_mode = _enum_from_env(
             "RAG_TABLE_MODE",
             "accurate",

@@ -298,9 +298,10 @@ def test_ingest_folder_records_stage_telemetry(tmp_path):
 
 def test_extract_image_text_uses_native_ocr(monkeypatch, tmp_path):
     class FakeOCR:
-        def __init__(self, filepath, recognition_level):
+        def __init__(self, filepath, recognition_level, language_preference=None):
             assert filepath == str(image_path)
             assert recognition_level == "fast"
+            assert language_preference == ["fr-FR", "en-US"]
 
         def recognize(self):
             return [

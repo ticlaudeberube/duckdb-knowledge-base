@@ -97,7 +97,7 @@ into three explicit stages:
 | :--- | :--- | :--- |
 | `RAG_MARKDOWN_DIR` | `data/markdown` | Where `extract` writes the Markdown buffer |
 | `RAG_AGENT_MODE` | `heuristic` | Profiling backend: `heuristic` or `llm` |
-| `RAG_OCR_LANGUAGES` | `fr,en` | OCR language list for the extraction stage |
+| `RAG_OCR_LANGUAGES` | `fr-FR,en-US` | OCR language list for the extraction stage |
 | `RAG_TABLE_MODE` | `accurate` | Docling table structure mode: `fast` or `accurate` |
 
 Add them to `Settings` in `src/duckdb_knowledge_base/config.py` using the

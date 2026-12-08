@@ -66,7 +66,20 @@ database and persistent HNSW index are stored in `./data/rag.duckdb`. The
 ingestion scanner accepts PDF, DOCX, Markdown, plain text, PNG, and JPG files,
 but image extraction currently depends on the platform as described below.
 
-On macOS, direct `uv` ingestion uses `pymupdf4llm` for PDFs (clean Markdown with inferred headings) and Apple's built-in Vision OCR for standalone PNG/JPG images. `pymupdf4llm` must be installed (`uv sync --active`). OCR extracts visible text, not image descriptions. Scanned PDF pages and Docker PNG/JPG ingestion are known extraction gaps: the current PDF router does not invoke Vision for an empty PDF page, and the image router bypasses Docling. The Docker image includes Docling and caches its downloaded models between runs.
+On macOS, direct `uv` ingestion uses `pymupdf4llm` for PDFs (clean Markdown with inferred headings) and Apple's built-in Vision OCR for empty scanned pages and standalone PNG/JPG images. `pymupdf4llm` must be installed (`uv sync --active`). OCR language preferences come from `RAG_OCR_LANGUAGES`. Docker uses Docling for PDFs and supported images when available, with an Ollama vision-model fallback for images and scanned content; configure the fallback with `OLLAMA_VISION_MODEL`.
+
+To test Apple Vision OCR independently on macOS:
+
+```bash
+uv run data/image-ingestion/apple-vision-to-markdown.py data/image-ingestion/image-test.png
+uv run data/image-ingestion/apple-vision-to-markdown.py path/to/image.jpg --languages en-US fr-FR --recognition accurate -o path/to/output.md
+```
+
+Without `-o`, the script writes beside the source image as
+`apple-vision-<filename>.md`.
+
+See [Apple Vision OCR How-To](./data/image-ingestion/apple-vision-how-to.md)
+for the full parameter reference and examples.
 
 ```bash
 uv sync
@@ -265,9 +278,10 @@ RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest --full
 ```
 
 The `--full` flag runs extraction before indexing; it does not imply
-buffer-enabled indexing. The `ingest --force` flag controls the extraction
-stage when combined with `--full`. Indexing itself currently reprocesses every
-discovered file, so `--force` has no standalone incremental-indexing effect.
+buffer-enabled indexing. Incremental indexing skips unchanged sources by size
+and mtime, or verifies SHA-256 with `--verify-hashes`. Use `--force` to
+reprocess every discovered file, `--keep-missing` to retain indexed sources
+whose files disappeared, and `status` to list document metadata.
 
 ### Profiling and A/B benchmarking
 

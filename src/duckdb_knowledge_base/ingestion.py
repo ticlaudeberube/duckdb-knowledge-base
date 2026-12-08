@@ -134,7 +134,7 @@ class DoclingDocumentExtractor:
 
     def __init__(
         self,
-        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ocr_languages: tuple[str, ...] = ("fr-FR", "en-US"),
         table_mode: str = "accurate",
     ) -> None:
         try:
@@ -183,7 +183,7 @@ class PyMuPDF4LLMExtractor:
         self,
         margins: tuple[int, int, int, int] = (0, 50, 0, 50),
         *,
-        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ocr_languages: tuple[str, ...] = ("fr-FR", "en-US"),
         ollama_host: str | None = None,
         vision_model: str = "qwen3-vl:2b",
     ) -> None:
@@ -266,7 +266,7 @@ class PyMuPDFDocumentExtractor:
     def __init__(
         self,
         *,
-        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ocr_languages: tuple[str, ...] = ("fr-FR", "en-US"),
         ollama_host: str | None = None,
         vision_model: str = "qwen3-vl:2b",
     ) -> None:
@@ -307,7 +307,7 @@ class RoutedDocumentExtractor:
         self,
         preferred: ExtractionBackend | None = None,
         *,
-        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ocr_languages: tuple[str, ...] = ("fr-FR", "en-US"),
         table_mode: str = "accurate",
         ollama_host: str | None = None,
         vision_model: str = "qwen3-vl:2b",
@@ -413,8 +413,39 @@ def extract_image_text(
     *,
     host: str | None = None,
     vision_model: str = "qwen3-vl:2b",
-    languages: tuple[str, ...] = ("fr", "en"),
+    languages: tuple[str, ...] = ("fr-FR", "en-US"),
 ) -> str:
+    language_locale_defaults = {
+        "ar": "ar-SA",
+        "cs": "cs-CZ",
+        "da": "da-DK",
+        "de": "de-DE",
+        "en": "en-US",
+        "es": "es-ES",
+        "fr": "fr-FR",
+        "it": "it-IT",
+        "ja": "ja-JP",
+        "ko": "ko-KR",
+        "nl": "nl-NL",
+        "no": "nb-NO",
+        "pl": "pl-PL",
+        "pt": "pt-BR",
+        "ro": "ro-RO",
+        "ru": "ru-RU",
+        "sv": "sv-SE",
+        "th": "th-TH",
+        "tr": "tr-TR",
+        "uk": "uk-UA",
+        "vi": "vi-VT",
+        "zh": "zh-Hans",
+    }
+    normalized_languages = list(
+        dict.fromkeys(
+            language_locale_defaults.get(language.lower(), language)
+            for language in languages
+            if language.strip()
+        )
+    )
     try:
         from ocrmac import ocrmac as ocrmac_impl
     except ImportError:
@@ -425,7 +456,7 @@ def extract_image_text(
             annotations = ocrmac_impl.OCR(
                 str(filepath),
                 recognition_level="fast",
-                language_preference=list(languages),
+                language_preference=normalized_languages,
             ).recognize()
         except TypeError:
             annotations = ocrmac_impl.OCR(
@@ -469,7 +500,7 @@ def extract_image_text(
 def extract_pdf_text(
     filepath: Path,
     *,
-    languages: tuple[str, ...] = ("fr", "en"),
+    languages: tuple[str, ...] = ("fr-FR", "en-US"),
     host: str | None = None,
     vision_model: str = "qwen3-vl:2b",
 ) -> str:

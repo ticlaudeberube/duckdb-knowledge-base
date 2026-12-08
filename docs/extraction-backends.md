@@ -262,6 +262,9 @@ Before planning changes, keep these as-tested boundaries in view:
   reconciled during folder replacement.
 * macOS uses Apple Vision for empty PDF pages and PNG/JPG files. Docker uses
   Docling for supported PDFs and images, with Ollama vision fallback.
+* Raw Apple Vision output may include scraped UI text from menus, toolbars,
+  labels, and navigation. This noise can dilute embedding vectors and should be
+  reviewed or cleaned before indexing.
 * The structural parser and table splitter exist as primitives, not as the active
   chunking strategy.
 
