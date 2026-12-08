@@ -68,9 +68,10 @@ ON child_chunks USING HNSW (embedding) WITH (metric = 'cosine');
 
 ## 3. Hierarchical Splitter Pipeline (`src/duckdb_knowledge_base/chunking.py`)
 
-`chunking.py` currently exposes a single function, `chunk_text(text, chunk_size,
-overlap)`, which slices by character count and does not detect structure. Add
-`HierarchicalChunker` alongside it, keeping the flat function for comparison.
+`chunking.py` currently exposes the flat `chunk_text(text, chunk_size,
+overlap)` splitter plus structural parsing, heading/table detection, and
+`split_markdown_table()` primitives from plan 12. Add `HierarchicalChunker`
+alongside those primitives, keeping the flat function for comparison.
 
 ### Step A: Structure-Aware Parent Splitting
 * For Markdown/DOCX/Docling output: split along section headings (`#`, `##`, `###`) first, then enforce `RAG_PARENT_CHUNK_SIZE=1500` with `200`-char overlap.
@@ -108,12 +109,13 @@ There is no `retriever.py` module. Hybrid retrieval is
 2. **Map & Deduplicate to Parents:** Group matched `child_id`s by `parent_id`:
    * Score each `parent_id` by the highest child RRF score (plus a small bonus if multiple children from the same parent matched).
    * Select top `RAG_TOP_K` unique `parent_chunks` to place into the LLM prompt.
-3. **Preserve Citations:** Pass `source_path`, `section_title`, and `page_number` into the final prompt citation formatter.
+3. **Preserve Citations:** Pass `source`, `section_title`, and `page_number`
+   into the final prompt citation formatter.
 
 > `RAGPipeline.ask()` builds the prompt context inline and `Answer.sources`
-> currently holds only source paths. Extending the citation metadata requires
-> carrying `chunk_id` and section metadata through `ChunkSearchResult` and
-> `Answer`, which the `ChunkRetriever` and `AnswerGenerator` protocols define.
+> currently holds source paths while `Answer.chunk_ids` holds the selected
+> chunk IDs. Extending citations with section/page metadata requires carrying
+> those fields through `ChunkSearchResult` and the `AnswerGenerator` protocols.
 
 ---
 

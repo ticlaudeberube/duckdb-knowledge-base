@@ -11,10 +11,10 @@ Two chunking strategies live here:
 The structural primitives exist because the raw text produced by the PDF
 backends is not uniform. The Docling backend emits clean Markdown with real
 ``#`` headings and pipe tables, while the PyMuPDF backend emits page-delimited
-text whose only headings are the synthetic ``## Page N`` markers, and whose
-table rows are frequently mangled into one column per line. Code that reasons
-about "headings" or "tables" must therefore use these helpers rather than
-counting ``#`` or ``|`` characters directly.
+Markdown whose only guaranteed headings are the synthetic ``## Page N`` markers
+and whose rendered tables may be mangled into one column per line. Code that
+reasons about "headings" or "tables" must therefore use these helpers rather
+than counting ``#`` or ``|`` characters directly.
 """
 
 from __future__ import annotations

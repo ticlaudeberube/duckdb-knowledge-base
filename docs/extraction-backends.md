@@ -1,8 +1,8 @@
 # Extraction Backends, Markdown Buffers, Profiling & the Quality Gate
 
 This guide describes how documents are extracted, how the reviewable Markdown
-buffer is organised per backend, how the per-document chunk geometry is chosen,
-and how the upstream quality gate decides which documents are indexed.
+buffer is organised per backend, how per-document geometry metadata is recorded,
+and how deterministic quality scores and optional quarantine affect indexing.
 
 ## 1. Two backends, two different texts
 
@@ -11,10 +11,15 @@ interchangeable, because they do not produce the same text:
 
 | Backend | Platform | Output shape |
 | --- | --- | --- |
-| **Docling** | Docker / Linux | Clean Markdown: real `#` headings, pipe tables with separator rows, fenced code blocks |
-| **PyMuPDF + Apple Vision OCR** | Direct macOS | Page-delimited plain text: the only headings are the synthetic `## Page N` markers, and rendered table rows are frequently split into one column per line |
+| **Docling** | Docker / Linux PDFs | Clean Markdown: real `#` headings, pipe tables with separator rows, fenced code blocks |
+| **PyMuPDF4LLM + Apple Vision OCR** | Direct macOS | `pymupdf4llm.to_markdown()` for PDFs, page-delimited with synthetic `## Page N` markers and inferred headings/lists/tables; Vision OCR for standalone PNG/JPG images |
 
-A concrete sample of the PyMuPDF shape, for a table that renders as
+Malformed rendered tables can still produce pipe fragments under the PyMuPDF
+backend rather than a valid Markdown table. Scanned PDF pages and PNG/JPG files
+in Docker are current routing gaps: the normal PDF path does not invoke Vision
+OCR, and non-PDF image files bypass Docling.
+
+A concrete sample of that malformed PyMuPDF shape, for a table that renders as
 `Country | Region | Population`:
 
 ```text
@@ -109,17 +114,36 @@ it were a current document.
 
 Set `RAG_MARKDOWN_BUFFER_ENABLED=true` to index from the buffer instead of
 re-extracting. The buffer is then the unit a human can open in an editor,
-correct, and re-index; a manual edit is picked up by the next `ingest`. Chain
-both stages with `ingest --full`.
+correct, and re-index; a manual edit is picked up by the next buffer-enabled
+`ingest`:
+
+```bash
+uv run duckdb-knowledge-base extract
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest
+```
+
+`ingest --full` runs extraction before indexing, but it does **not** imply
+buffer-enabled indexing. To chain both stages into one command:
+
+```bash
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest --full
+```
+
+Without the buffer setting, the second stage extracts each source again.
 
 ## 4. Profiling agent
 
-`RAG_AGENT_MODE` selects how the per-document chunk geometry is chosen:
+`RAG_AGENT_MODE` selects how per-document geometry metadata is chosen:
 
 * `heuristic` (default) — inspects the document's own structure. No model
   call, fully deterministic, and therefore reproducible in CI.
 * `llm` — asks the chat model to classify the document. An unparsable answer
   falls back to the heuristic result rather than failing the document.
+
+The resulting profile, rationale, and geometry values are recorded on
+`indexed_documents`. They are **not** applied to current chunking: ingestion
+continues to use the flat `RAG_CHUNK_SIZE`/`RAG_CHUNK_OVERLAP` window until the
+structural and parent-child chunking work is implemented and measured.
 
 | Profile | Detection rule | `parent_size` | `child_size` | `child_overlap` |
 | :--- | :--- | ---: | ---: | ---: |
@@ -183,18 +207,20 @@ After the cleaner, re-run:
 
 ```bash
 uv run duckdb-knowledge-base extract --force   # md_sha256 changes
-uv run duckdb-knowledge-base ingest --full     # rebuild chunks/embeddings
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest
 ```
 
 to propagate the repaired text into `chunks`, HNSW and FTS.
 
 ## 6. Quality gate
 
-`RAG_QUALITY_GATE_ENABLED` (default `false`) turns on an upstream gate that
-scores each document before it is chunked or embedded. A quarantined document
-keeps its metadata row with `review_status = 'NEEDS_REVIEW'` and
-`is_active = FALSE`, contributes no chunks, and is listed for manual
-correction.
+`RAG_QUALITY_GATE_ENABLED` (default `false`) turns on quarantine. Normal staged
+indexing always scores the extracted Markdown; this flag controls whether a low
+score prevents chunking and embedding. A quarantined document keeps its metadata
+row with `review_status = 'NEEDS_REVIEW'`, contributes no chunks, and is logged
+for manual correction. The `is_active` column exists but is not currently
+updated by quarantine, retrieval does not consult it, and there is no audit UI
+yet.
 
 The score starts at `1.0`:
 
@@ -225,7 +251,22 @@ and reported for the audit view, but never penalized.
 The gate is pure text analysis: no model call, no network, and the same input
 always produces the same score.
 
-## 7. Related documents
+## 7. Current implementation boundaries
+
+Before planning changes, keep these as-tested boundaries in view:
+
+* Extraction is incremental by source mtime; indexing is not incremental and
+  reprocesses every discovered file.
+* `indexed_documents` records hashes and metadata, but those writes are outside
+  the folder replacement transaction and deleted-source rows are not reconciled.
+* The `extract` stage accepts all supported document formats. Standalone PNG/JPG
+  files require Apple Vision on macOS; Docker currently routes them to native
+  OCR and therefore cannot process them.
+* The normal PyMuPDF PDF path does not use Vision OCR for an empty scanned page.
+* The structural parser and table splitter exist as primitives, not as the active
+  chunking strategy.
+
+## 8. Related documents
 
 * [Roadmap](./roadmap.md) — phase ordering and completion gates.
 * [Plan 14](./plans/14-markdown-buffer-profiler-audit-plan.md) — the buffer,

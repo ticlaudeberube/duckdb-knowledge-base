@@ -308,8 +308,10 @@ def test_ingest_folder_falls_back_when_docling_cannot_import(monkeypatch, tmp_pa
     monkeypatch.setattr(ingestion, "iter_documents", lambda _folder: iter([document]))
     monkeypatch.setattr(
         ingestion,
-        "extract_pdf_text",
-        lambda filepath: parsed_files.append(filepath) or "fallback text",
+        "PyMuPDF4LLMExtractor",
+        lambda **_kwargs: SimpleNamespace(
+            extract=lambda filepath: parsed_files.append(filepath) or "fallback text"
+        ),
     )
     monkeypatch.setattr(ingestion.ollama, "Client", lambda **_kwargs: object())
     monkeypatch.setattr(

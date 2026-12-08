@@ -52,12 +52,18 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument(
         "--full",
         action="store_true",
-        help="Run the extraction stage first, then index the resulting buffers",
+        help=(
+            "Run extraction before indexing; buffers are indexed only when "
+            "RAG_MARKDOWN_BUFFER_ENABLED=true"
+        ),
     )
     ingest_parser.add_argument(
         "--force",
         action="store_true",
-        help="Re-extract and re-index every file regardless of its recorded hash",
+        help=(
+            "With --full, re-extract despite an unchanged mtime; indexing "
+            "already reprocesses every discovered file"
+        ),
     )
 
     extract_parser = commands.add_parser(

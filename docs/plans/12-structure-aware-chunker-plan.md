@@ -6,6 +6,15 @@
 > narrower, lower-risk slice of that work: it fixes how a single document is
 > split, without introducing parent/child index units.
 
+## Current Status Snapshot
+
+`StructuralBlock`, `parse_structural_blocks()`, page-marker-aware heading
+helpers, valid-table detection, and `split_markdown_table()` are implemented
+and tested. They support the profiler and quality gate today. `RAG_CHUNK_STRATEGY`,
+`RAG_CHUNK_MAX_HARD_SIZE`, the complete structural splitter, `section_path` and
+`block_type` columns, ingestion integration, and measured rollout remain
+pending.
+
 ## 1. Objective
 Replace naive character-window splitting (`RAG_CHUNK_SIZE=1000`, `RAG_CHUNK_OVERLAP=150`) with a structure-aware splitter that preserves Markdown headings, fenced code blocks, and pipe tables—preventing broken tables and split code snippets from Docling PDF/image extractions and Markdown files.
 
@@ -149,6 +158,10 @@ storage change.
 ---
 
 ## 7. Implementation Milestones
-1. **Milestone 1:** Implement `StructuralBlock` parser and `split_markdown_table` in `src/duckdb_knowledge_base/chunking.py` behind `RAG_CHUNK_STRATEGY`.
+1. **Milestone 1 (partially delivered):** Implement the complete structural
+   splitter and wire it behind `RAG_CHUNK_STRATEGY`. The parser and
+   header-preserving table helper already exist.
 2. **Milestone 2:** Add `section_path` and `block_type` columns to the DuckDB `chunks` schema, record the active strategy in `rag_metadata`, and wire it into `ingest`.
-3. **Milestone 3:** Add unit tests for tables, code blocks, and nested headings, then benchmark against `multi-hop-corpus.json` with `benchmark-diff`.
+3. **Milestone 3:** Add unit tests for the complete chunker under tables, code
+   blocks, and nested headings, then benchmark against `multi-hop-corpus.json`
+   with `benchmark-diff`.

@@ -7,8 +7,8 @@
 
 ## Current Status Snapshot
 
-- **Already implemented:** batched document embedding, Nomic task prefixes, staged source replacement, source reconciliation, shared DuckDB connections, hybrid vector/BM25 retrieval, character-budgeted prompts, and `ChunkStore.stats()`.
-- **Still needed:** true incremental ingestion metadata and skipped reprocessing, RRF plus a measurable relevance threshold, answer streaming, and CLI diagnostics.
+- **Already implemented:** batched document embedding, Nomic task prefixes, staged source replacement, source reconciliation, shared DuckDB connections, hybrid vector/BM25 retrieval, character-budgeted prompts, `ChunkStore.stats()`, and consolidation of ingestion onto `DocumentEmbedder.embed_documents()`.
+- **Still needed:** true incremental ingestion metadata and skipped reprocessing, embedding adapter boundary tests, RRF plus a measurable relevance threshold, answer streaming, and CLI diagnostics.
 - **Planning rule:** Do not rebuild or rename APIs that already exist. Rename configuration only when adding backward-compatible aliases is necessary.
 
 ## Phase 1: SHA-256 Incremental Ingestion & Pruning
@@ -50,12 +50,15 @@
 - [x] **2.2 Configurable Batching**
   - `RAG_EMBEDDING_BATCH_SIZE` already defaults to `64` and batches Ollama `/api/embed` calls.
   - Existing adapters validate returned counts and `EMBEDDING_DIMENSIONS`.
-- [ ] **2.3 Remove Duplicate Embedding Paths**
-  - Consolidate ingestion onto `DocumentEmbedder.embed_documents()` instead of retaining fallback loops in `ingestion.py`.
-  - `ingestion.py` currently has **two** inline batching loops in `ingest_folder()` (one for the folder-replace path, one for the legacy path) plus `_embed_and_store_sources()`, which duplicates `OllamaDocumentEmbedder.embed_documents()` in the same module. Route all three through one adapter.
-  - Preserve a single Ollama document adapter and normalize Ollama request errors at that boundary.
+- [x] **2.3 Remove Duplicate Embedding Paths**
+  - Ingestion now routes through `DocumentEmbedder.embed_documents()` in both the
+    folder-replacement and legacy paths.
+  - `OllamaDocumentEmbedder` is the single Ollama document adapter and normalizes
+    count and dimension validation at that boundary.
 - [ ] **2.4 Offline Tests (`pytest-testing-standards`)**
-  - Add fake-provider tests for empty input, exact batch boundaries, one-over boundaries, and provider output/count mismatch.
+  - Add fake-provider tests for empty input, exact batch boundaries, one-over
+    boundaries, and provider output/count mismatch. The current tests cover
+    cross-file batching and injection, but not all adapter edge cases.
 
 ---
 

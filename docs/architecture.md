@@ -83,8 +83,8 @@ Both Compose services build the same image from `Dockerfile`:
 5. The default container entrypoint is `duckdb-knowledge-base`.
 
 The Docker Python environment includes Docling, DuckDB, Ollama's Python client,
-python-dotenv, and Streamlit. Direct macOS installs use PyMuPDF and Apple Vision
-OCR instead of Docling and PyTorch.
+python-dotenv, and Streamlit. Direct macOS installs use PyMuPDF4LLM for PDFs and
+Apple Vision OCR for standalone images instead of Docling and PyTorch.
 
 ### `rag` CLI service
 
@@ -229,7 +229,11 @@ Searchable structures include:
 
 ### Extraction bookkeeping tables
 
-The extraction stage (`extract` / `ingest --full`) persists two additional tables.
+The extraction stage (`extract` / `ingest --full`) persists two additional
+tables. The indexing stage also maintains `indexed_documents` bookkeeping, but
+that table is not yet a reliable incremental-index ledger: metadata writes are
+outside the folder replacement transaction, and deleted-source rows are not yet
+reconciled.
 
 #### `extracted_documents`
 
@@ -343,13 +347,16 @@ The profiling agent (`RAG_AGENT_MODE`) classifies each document as `TABLE_CENTRI
 `HIERARCHICAL`, or `DENSE_NARRATIVE` and records the chosen profile and its rationale
 on `indexed_documents`. The heuristic backend is deterministic and makes no model
 call; the `llm` backend asks the chat model and falls back to the heuristic on an
-unparsable reply.
+unparsable reply. The recorded geometry is metadata only today: current chunks
+continue to use the configured flat window.
 
-The upstream quality gate (`RAG_QUALITY_GATE_ENABLED`, disabled by default) scores
-each staged Markdown document before it is chunked or embedded. It is pure text
-analysis — no model call, no network. A failing document is quarantined as
-`NEEDS_REVIEW`, keeps its metadata row, contributes no chunks, and is removed from
-the folder snapshot so its stale chunks cannot be retrieved.
+Normal staged indexing always computes the deterministic quality score. When
+`RAG_QUALITY_GATE_ENABLED=true`, a score below `RAG_QUALITY_GATE_MIN_SCORE`
+quarantines the document before it is chunked or embedded. A failing document is
+recorded as `review_status = 'NEEDS_REVIEW'`, contributes no chunks or embeddings,
+and is removed from the folder snapshot so its stale chunks cannot be retrieved.
+The `is_active` column exists but is not currently maintained by quarantine or
+consulted by retrieval.
 
 Chunks are divided with `chunk_text()` using `RAG_CHUNK_SIZE` and
 `RAG_CHUNK_OVERLAP`; empty passages are omitted. Embedding work is batched by
@@ -385,12 +392,19 @@ reprocess every supported document. It is not an incremental document watcher.
 
 ### Parsing and chunking
 
-Docker ingestion converts PDF and image source files with Docling when available and
-exports text to Markdown. Direct macOS ingestion extracts PDF text with PyMuPDF and
-uses Apple Vision OCR for images and scanned PDF pages. Markdown and plain text files
-are read as UTF-8. DOCX files are converted from paragraph and table content with
-`python-docx`. `chunk_text()` divides the extracted text into passages using
-`RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are omitted.
+Docker ingestion converts PDF source files with Docling when available and
+exports text to Markdown. Direct macOS ingestion extracts PDF Markdown with
+PyMuPDF4LLM and uses Apple Vision OCR for standalone PNG/JPG images. Markdown and
+plain text files are read as UTF-8. DOCX files are converted from paragraph and
+table content with `python-docx`. `chunk_text()` divides the extracted text into
+passages using `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are
+omitted. Structural parsing and table-splitting helpers exist for the profiling
+and quality stages, but they are not yet the active document chunker.
+
+Current extraction gaps are that scanned PDF pages do not receive Vision OCR in
+the normal PyMuPDF4LLM path, and non-PDF images bypass Docling in Docker. Those
+cases should be surfaced as extraction failures rather than treated as supported
+end-to-end behavior.
 
 Embedding work is batched. The application sends up to `RAG_EMBEDDING_BATCH_SIZE`
 chunks per Ollama embedding request, while grouping source/chunk records to keep
@@ -558,11 +572,11 @@ and an optional `.env` file.
 | `RAG_MULTI_HOP_ENABLED` | `false` | `false` | Enable one evidence-gap follow-up retrieval |
 | `RAG_MAX_HOPS` | `1` | `1` | Maximum retrieval rounds (`1` or `2`) |
 | `RAG_FOLLOW_UP_MAX_CHARS` | `256` | `256` | Maximum follow-up query length |
-| `RAG_MARKDOWN_DIR` | `data/markdown` | `data/markdown` | Root directory for the reviewable Markdown extraction buffers |
+| `RAG_MARKDOWN_DIR` | `/data/markdown` | `data/markdown` | Root directory for the reviewable Markdown extraction buffers |
 | `RAG_EXTRACT_BACKEND` | `auto` | `auto` | Extraction backend: `auto`, `docling`, or `pymupdf` |
 | `RAG_MARKDOWN_BUFFER_ENABLED` | `false` | `false` | Index from the Markdown buffer instead of re-extracting |
-| `RAG_AGENT_MODE` | `heuristic` | `heuristic` | Per-document profiling: `heuristic` or `llm` |
-| `RAG_QUALITY_GATE_ENABLED` | `false` | `false` | Quarantine documents that fail the upstream quality gate |
+| `RAG_AGENT_MODE` | `heuristic` | `heuristic` | Per-document profiling metadata: `heuristic` or `llm` |
+| `RAG_QUALITY_GATE_ENABLED` | `false` | `false` | Quarantine documents whose always-computed quality score is too low |
 | `RAG_QUALITY_GATE_MIN_SCORE` | `0.75` | `0.75` | Minimum quality score for a document to be indexed |
 
 Positive integers are validated for context length, output length, embedding
@@ -589,14 +603,17 @@ not published to `0.0.0.0` on the host.
 
 ```bash
 docker compose run --rm rag extract
-docker compose run --rm rag ingest --full
+RAG_MARKDOWN_BUFFER_ENABLED=true docker compose run --rm rag ingest
+RAG_MARKDOWN_BUFFER_ENABLED=true docker compose run --rm rag ingest --full
 docker compose run --rm rag ingest
 docker compose run --rm rag ingest ./my-documents
 ```
 
-Run `extract` to write reviewable Markdown buffers for every supported document,
-then `ingest --full` to chain extraction and indexing, or `ingest` alone to index
-from source files (or buffers when `RAG_MARKDOWN_BUFFER_ENABLED=true`).
+Run `extract` to write reviewable Markdown buffers, then run buffer-enabled
+`ingest` to index them. The `ingest --full` form runs extraction before indexing,
+but it indexes the buffers only when `RAG_MARKDOWN_BUFFER_ENABLED=true`. Plain
+`ingest` indexes by extracting the source files (or existing buffers when that
+setting is true).
 
 ### Ask from the CLI
 
@@ -611,8 +628,8 @@ docker compose run --rm rag ask "Compare the architectures" --top-k 10
 uv sync
 uv run streamlit run src/duckdb_knowledge_base/app.py
 uv run duckdb-knowledge-base extract
-uv run duckdb-knowledge-base ingest --full
-uv run duckdb-knowledge-base ingest
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest --full
 uv run duckdb-knowledge-base ask "What are the key findings?"
 ```
 

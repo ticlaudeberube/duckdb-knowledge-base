@@ -1,0 +1,16 @@
+{
+	"mcpServers": {
+		"duckdb-knowledge-base": {
+			"type": "stdio",
+			"command": "uvx",
+			"args": [
+				"mcp-server-motherduck",
+				"--db-path",
+				"/Users/claude/Documents/workspace/demos/duckdb-knowledge-base/data/rag.duckdb"
+			],
+			"tools": [
+				"*"
+			]
+		}
+	}
+}

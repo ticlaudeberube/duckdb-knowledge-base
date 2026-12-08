@@ -1,9 +1,9 @@
 # Profiling & A/B Benchmarking Implementation Plan (`telemetry.py` + `benchmark-diff`)
 
 > **Roadmap:** This plan is delivered in
-> [Roadmap Phase 1 (instrument ingestion and retrieval)](../roadmap.md) even
-> though it is numbered last. It supplies the baseline and comparison tooling
-> that every other implementation plan is measured against.
+> [Roadmap Phase 1 (instrument ingestion and retrieval)](../roadmap.md). Its
+> core telemetry, reports, and comparison tooling are complete and supply the
+> measurement substrate for later plans.
 
 ## Overview
 This plan adds stage-level latency timers, DuckDB memory/disk footprint capture, and a `benchmark-diff` CLI comparison command to `duckdb-knowledge-base`. It integrates directly with your existing `evaluate-multi-hop` and `evaluate-chat` commands so you can measure each upgrade (GraphRAG, ONNX reranking, semantic caching, incremental ingestion, parent-child chunking) via isolated A/B ablation runs.

@@ -3,6 +3,16 @@
 **Target Repository:** `duckdb-knowledge-base`  
 **Goal:** Eliminate redundant document parsing and Ollama embedding work by tracking file SHA-256 hashes in `rag.duckdb`, skipping unchanged files, updating modified files atomically, and purging deleted files.
 
+## Current Status Snapshot
+
+`indexed_documents`, `extracted_documents`, file hashing helpers, and `ingest
+--force`/`extract --force` parser flags exist. Actual NEW/MODIFIED/UNCHANGED/
+DELETED indexing behavior does **not** exist yet: every discovered file is
+chunked and embedded on every `ingest`. Metadata writes are also outside the
+folder replacement transaction and deleted-source metadata is not reconciled.
+`--keep-missing`, `status`, and an Added/Updated/Skipped/Deleted summary are
+still pending.
+
 ---
 
 ## 1. Architecture & Design Principles
@@ -125,10 +135,9 @@ RAG_PRUNE_DELETED_FILES=true
 * `uv run duckdb-knowledge-base ingest --force` — Re-ingests all files regardless of hash.
 * `uv run duckdb-knowledge-base status` — Lists indexed files, timestamps, and chunk counts.
 
-> The `ingest` subcommand currently takes only an optional positional `folder`
-> argument (see `build_parser()` in `src/duckdb_knowledge_base/cli.py`). Adding
-> `--force` and `--keep-missing` requires new arguments there. `status` is a new
-> subcommand; note that `ChunkStore.stats()` already returns
+> The `ingest` subcommand already exposes `--force`, but indexing remains
+> unconditional today. Adding `--keep-missing` requires a new argument. `status`
+> is still a new subcommand; `ChunkStore.stats()` already returns
 > `(chunk_count, source_count)` and can back its summary line.
 
 ---

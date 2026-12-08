@@ -22,6 +22,18 @@
 SQL metadata pre-filtering, optional local `qwen2.5:3b` contextual summaries, and
 an automated upstream quality gate — with zero cloud API cost.
 
+## Current Status Snapshot
+
+Partially delivered: `quality.py`, deterministic quality scoring, the
+`quality_score`/`is_active`/`review_status` columns, opt-in quarantine, and
+`quality_gate_ms` telemetry exist.
+
+Still pending: `doc_type`/`freshness_date`, `quality_gate_version`, parent-level
+columns, reliable `is_active=FALSE` maintenance, metadata filtering in retrieval,
+contextual summaries and cache, Streamlit audit/filter UI, re-ingest actions,
+and benchmark evidence. Quarantined rows are currently excluded by removing
+their chunks, not by a retrieval filter.
+
 ---
 
 ## 1. Objective & Architecture
@@ -169,8 +181,9 @@ read staged Markdown  ->  compute_markdown_quality()  ->  write indexed_document
 ```
 
 A quarantined file still gets an `indexed_documents` row — with
-`review_status = 'NEEDS_REVIEW'` and `is_active = FALSE` — so the audit tab can
-list it. It gets **no** chunks and **no** embeddings.
+`review_status = 'NEEDS_REVIEW'` — so the future audit tab can list it. It gets
+**no** chunks and **no** embeddings. Setting `is_active = FALSE` atomically is
+part of the remaining schema/lifecycle work.
 
 The gate is timed with the `quality_gate_ms` stage name and added to
 `INGESTION_STAGES` in `src/duckdb_knowledge_base/telemetry.py`, so the gate's
@@ -221,8 +234,10 @@ and no network. That is what makes it usable as a CI gate.
 * `quality_score >= RAG_QUALITY_GATE_MIN_SCORE` (default `0.75`):
   `review_status = 'APPROVED'`, `is_active = TRUE`, and the file proceeds to
   chunking and embedding.
-* Below the threshold: `review_status = 'NEEDS_REVIEW'`, `is_active = FALSE`,
-  and no embedding call is made. The file is listed in the Streamlit audit tab.
+* Below the threshold: `review_status = 'NEEDS_REVIEW'`, no embedding call is
+  made, and the file's stale chunks are removed. The remaining lifecycle work
+  must set `is_active = FALSE` in the same transaction before the file is
+  listed in the Streamlit audit tab.
 
 > **The threshold is a default, not a constant.** It is read from
 > `RAG_QUALITY_GATE_MIN_SCORE` so the same corpus can be re-scored under a
@@ -232,14 +247,15 @@ and no network. That is what makes it usable as a CI gate.
 ### 3.4 Re-ingestion after a manual edit
 
 A quarantined file stays quarantined until its Markdown is corrected. The
-audit tab's re-ingest button re-hashes the `.md` file and re-runs the gate. If
-the corrected file now passes, the file is indexed normally.
+planned audit tab's re-ingest button must re-hash the `.md` file and re-run the
+gate. If the corrected file now passes, the file is indexed normally.
 
-This reuses plan 14's manual-edit drift detection: the drift query already
-compares `extracted_documents.md_sha256` against
-`indexed_documents.sha256_hash`. The re-ingest path reuses plan 05's
-NEW/MODIFIED/DELETED classification, so a quarantined file is *modified*, not
-*new*, and its existing row is updated in place.
+This reuses plan 14's manual-edit drift design: once buffer-mode indexing
+records the buffer hash, the drift query can compare
+`extracted_documents.md_sha256` against `indexed_documents.sha256_hash`. The
+re-ingest path reuses plan 05's NEW/MODIFIED/DELETED classification, so a
+quarantined file is *modified*, not *new*, and its existing row is updated in
+place.
 
 ### 3.5 Interaction with plan 14's profiling agent
 
@@ -551,18 +567,20 @@ reports `0.0`; compare `recall_at_k` and `reciprocal_rank` instead.
 Each milestone names the skills it must follow, per the pattern in
 [plan 04](./04-efficiency-plan.md).
 
-- [ ] **8.1 Schema** (`duck-db-rag-storage`)
-  - Add the governance columns to `indexed_documents` and the filtering
-    columns to `parent_chunks` with `ALTER TABLE ... ADD COLUMN IF NOT
-    EXISTS`.
-  - Record `quality_gate_version` in `rag_metadata` with the same
+- [ ] **8.1 Schema (partially delivered)** (`duck-db-rag-storage`)
+  - `quality_score`, `is_active`, and `review_status` exist on
+    `indexed_documents`.
+  - Add `doc_type`, `freshness_date`, and the filtering columns to
+    `parent_chunks` with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
+  - Maintain `is_active` atomically with quarantine and record
+    `quality_gate_version` in `rag_metadata` with the same
     mismatch-means-rebuild rule the embedding metadata uses.
-- [ ] **8.2 Quality gate** (`architecture-standards`, `pytest-testing-standards`)
-  - Add `src/duckdb_knowledge_base/quality.py` with
-    `compute_markdown_quality()` returning the score, the reasons, and the
-    table count.
-  - Wire the gate into the ingestion path so a quarantined file gets an
-    `indexed_documents` row but no chunks and no embeddings.
+- [x] **8.2 Quality gate core** (`architecture-standards`, `pytest-testing-standards`)
+  - `src/duckdb_knowledge_base/quality.py` provides deterministic
+    `compute_markdown_quality()` results.
+  - The ingestion path gives a quarantined file an `indexed_documents` row with
+    `review_status='NEEDS_REVIEW'` and removes its chunks without embedding.
+  - Atomic `is_active=FALSE` maintenance remains part of milestone 8.1.
 - [ ] **8.3 Metadata pre-filtering** (`duck-db-rag-storage`)
   - Add the `RetrievalFilter` dataclass and the optional protocol argument in
     `protocols.py`.
@@ -576,10 +594,11 @@ Each milestone names the skills it must follow, per the pattern in
 - [ ] **8.5 Streamlit and audit** (`architecture-standards`)
   - Add the sidebar filter and the quarantined-files table to plan 14's audit
     tab, and the re-ingest action.
-- [ ] **8.6 Measurement and documentation** (`docker-and-ollama-ops`)
+- [ ] **8.6 Measurement and documentation (partially delivered)** (`docker-and-ollama-ops`)
+  - User documentation now records the implemented scoring/quarantine behavior
+    and its current filtering/audit boundaries.
   - Record `benchmark-diff` results against the Phase 1 baseline for each
-    stage, and update `README.md`, `docs/architecture.md`, and
-    `docs/embedding-strategy.md` with the new settings.
+    remaining stage, and finish settings, snapshot, and UI documentation.
 
 **Dependency order:** 8.1 → 8.2 → 8.3 → 8.4 → 8.5 → 8.6. The quality gate
 (8.2) must land before the pre-filter (8.3), because the filter reads the

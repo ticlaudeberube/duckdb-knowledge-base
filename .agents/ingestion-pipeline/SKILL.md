@@ -31,9 +31,13 @@ This project implements a local document RAG system with a strict cross-platform
 - **Never** import `docling` or `torch` at the top level of shared modules; this will raise `ImportError` on macOS or Linux environments installed without `--extra docling`.
 - **Never** import `ocrmac` unconditionally; guard it behind `sys.platform == "darwin"` or `try/except ImportError`.
 - Route document extraction cleanly by file extension and platform availability:
-  - `.pdf`: Use `docling` (`DocumentConverter`) when it is importable; fall back to `pymupdf` (`fitz`) + `ocrmac` (on macOS for scanned pages) otherwise.
+  - `.pdf`: Use `docling` (`DocumentConverter`) when it is importable; otherwise
+    use `pymupdf4llm.to_markdown()`. The normal PDF path currently does not use
+    `ocrmac` for scanned pages.
   - `.docx`: Use `python-docx` (`docx.Document`).
   - Plain text / Markdown (`.txt`, `.md`): Read directly as UTF-8.
+  - Standalone `.png` / `.jpg`: Use `ocrmac` on macOS. Docker currently routes
+    them to native OCR instead of Docling, so this is a known gap.
 - **Docling and PyMuPDF produce different text.** They are not interchangeable outputs. See `document-ingestion` for the structural rules that follow from this.
 
 ### 2. Docling Usage (`>=2.156.0`)
@@ -75,11 +79,13 @@ This project implements a local document RAG system with a strict cross-platform
 ## Known Gaps — Do Not Assume These Work
 These are **not** implemented yet. If a task depends on one, treat it as new work rather than assuming it exists:
 - **Indexing is not incremental.** `ingest` re-extracts, re-chunks, and re-embeds every file on every run. Only the *extraction* stage skips unchanged sources (by `mtime_ns`). See `docs/plans/05-incremental-sha256-ingestion-plan.md`.
+- **`ingest --full` does not imply buffer indexing.** The second stage reads buffers only when `RAG_MARKDOWN_BUFFER_ENABLED=true`.
 - **Profile geometry is not applied to chunking.** The profiler's `parent_size` / `child_size` / `child_overlap` are recorded as metadata but chunking still uses the flat `settings.chunk_size` / `settings.chunk_overlap` window.
 - **No per-chunk provenance.** No `chunk_index`, `page_number`, or `section_header` column exists.
 - **No `status` CLI command** and no `Added / Updated / Skipped / Deleted` summary; `ingest` prints only the chunk count.
 - **No parent/child chunking.** The `chunks` table is flat.
-- **Quarantine is not surfaced as an audit view** yet, and `is_active` on `indexed_documents` is not consulted by retrieval.
+- **Quarantine is not surfaced as an audit view** yet, `is_active` is not set false by quarantine, and `is_active` is not consulted by retrieval.
+- **Scanned-PDF OCR and Docker image ingestion are routing gaps.** Vision currently handles standalone macOS images only; Docker images bypass Docling.
 
 ## Checklist When Modifying Ingestion Code
 1. Are platform-specific imports (`docling`, `ocrmac`) safely guarded?

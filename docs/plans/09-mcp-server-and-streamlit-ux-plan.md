@@ -54,7 +54,10 @@ Expose five focused, read/write tools backed by the existing pipeline:
    * Executes full RAG synthesis via Ollama and returns the grounded answer alongside structured citations.
 3. **`list_documents()`**
    * Queries indexed files, chunk counts, ingestion timestamps, and total DB stats so agents know what knowledge is available before searching.
-   * Note: `ChunkStore.stats()` already returns `(chunk_count, source_count)`. Per-file timestamps require the `indexed_documents` table from plan 05.
+   * Note: `ChunkStore.stats()` already returns `(chunk_count, source_count)`.
+     `indexed_documents` exists, but per-file rows are not yet a trustworthy
+     lifecycle ledger until plan 05's atomic update and deletion reconciliation
+     land.
 4. **`get_document_chunks(source_path: str, start_index: int = 0, limit: int = 10)`**
    * Allows an MCP client to read sequential chunks of a specific file when a search hit needs broader reading.
    * Note: the `chunks` table has no per-chunk ordinal column, so "sequential chunks" must be ordered by `id`.

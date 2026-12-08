@@ -5,6 +5,14 @@
 
 ---
 
+## Current Status Snapshot
+
+No semantic cache is implemented. The `indexed_documents` foundation exists,
+but it is not yet a reliable corpus-version ledger because metadata updates are
+not atomic with folder replacement and deleted-source rows are not reconciled.
+Complete plan 05's lifecycle behavior (or introduce an explicit atomic corpus
+version) before using the derivation below for invalidation.
+
 ## 1. Architecture & Design Principles
 * **Reuse Existing Embeddings:** You already embed every user query via `nomic-embed-text` (`768` dims) for HNSW retrieval. Querying the cache costs `< 2ms` in DuckDB.
 * **Corpus-Fingerprint Invalidation:** Tie every cached entry to a `corpus_version` hash derived from the `documents` table (`MAX(ingested_at)` + `COUNT(*)`). Any new or modified document automatically invalidates stale cache hits.

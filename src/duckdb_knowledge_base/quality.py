@@ -75,7 +75,7 @@ _BOILERPLATE_LINE = re.compile(
 )
 _HTML_TAG = re.compile(r"</?(sup|sub|u|strong|em|b|i|span|a|br)\b", re.IGNORECASE)
 _HYPHENATED = re.compile(r"[a-z]-\s+[a-z]|\S\u00ad\S")
-_DOT_LEADER = re.compile(r"\.{3,}\s*\d+\s*$")
+_DOT_LEADER = re.compile(r"\.{3,}\s*\d+\s*\|?\s*$")
 _PAGE_MARKER = re.compile(r"^#{1,6}\s+Page\s+(\d+)\s*$", re.IGNORECASE)
 
 
@@ -152,7 +152,7 @@ def count_box_drawing_chars(text: str) -> int:
     """Return the number of box-drawing characters in ``text``.
 
     These mark rendered table borders. They are informative rather than
-    defective, so they are reported for the audit view but never penalized.
+    defective, so they are counted for diagnostics but never penalized.
     """
     low, high = BOX_DRAWING_RANGE
     return sum(1 for char in text if low <= ord(char) <= high)

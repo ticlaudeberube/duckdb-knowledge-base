@@ -25,6 +25,19 @@ and indexing, adapt chunk geometry to each document's structure, and expose a
 read-only audit of the resulting index — without breaking the measured baseline
 or the dual-backend extraction parity the repository depends on.
 
+## Current Status Snapshot
+
+Partially delivered: `extraction.py`, per-backend buffer directories,
+mtime-based extraction skipping, `extracted_documents`, deterministic Markdown
+cleanup, `extract`, `ingest --full`, profiling metadata, and
+`extract_ms`/`profile_ms` telemetry exist.
+
+Still pending: `RAG_OCR_LANGUAGES`, `RAG_TABLE_MODE`, persisted `ingestion_ms`,
+strategy metadata, active profile geometry, chunker integration, the audit
+module/tab, benchmark results, and some configuration snapshot fields. Buffer
+indexing requires `RAG_MARKDOWN_BUFFER_ENABLED=true`; `ingest --full` alone does
+not imply it.
+
 ---
 
 ## 1. Objective & Architecture
@@ -417,29 +430,32 @@ information later without duplicating logic.
 ### 7.2 Queries
 
 **Pipeline status and agent decisions.** Joins the extraction stage to the
-indexing stage. Because the buffer path is the indexed path, the join key is
-the Markdown file's absolute path:
+indexing stage. Because the current implementation records the original source
+path (not the buffer path) on `indexed_documents.source`, the join key is the
+original source:
 
 ```sql
 SELECT e.source, e.table_count, e.extraction_ms,
        i.agent_profile, i.agent_rationale, i.chunk_count, i.indexed_at
 FROM extracted_documents e
-LEFT JOIN indexed_documents i ON e.md_path = i.source
+LEFT JOIN indexed_documents i ON e.source = i.source
 ORDER BY e.extracted_at DESC;
 ```
 
 A row whose `agent_profile` is `NULL` was indexed without the agent. A row
 whose `i.source` is `NULL` was extracted but never indexed.
 
-**Manual-edit drift.** Compares the buffer's current hash with the hash that
-was indexed, using the `md_sha256` recorded at extraction time against the
-`indexed_documents` hash of the Markdown file:
+**Manual-edit drift.** Compares the buffer's extracted hash with the hash that
+was indexed. The current implementation hashes the original source when writing
+`indexed_documents`; buffer-mode indexing must first record the buffer's hash
+instead, or drift detection cannot distinguish a manual buffer edit from a PDF
+edit. Once that behavior is atomic with indexing, the query is:
 
 ```sql
 SELECT e.source, e.md_path, e.md_sha256 AS extracted_sha256,
        i.sha256_hash AS indexed_sha256
 FROM extracted_documents e
-JOIN indexed_documents i ON e.md_path = i.source
+JOIN indexed_documents i ON e.source = i.source
 WHERE e.md_sha256 <> i.sha256_hash;
 ```
 
@@ -522,12 +538,12 @@ uv run duckdb-knowledge-base ingest --full
 
 Runs `extract` and then `ingest`.
 
-> **Disambiguation from plan 05.** Plan 05 introduces `--force` (re-ingest
-> everything regardless of hash) and `--keep-missing` (do not purge rows for
+> **Disambiguation from plan 05.** Plan 05 introduces `--force` (re-extract
+> despite an unchanged source mtime) and `--keep-missing` (do not purge rows for
 > missing files). `--full` is a *different* flag with a different meaning: it
-> chains the two stages. The three flags must be documented together so
-> `--full` is not mistaken for `--force`. `--full` also implies re-running
-> extraction, so it overrides the extraction skip rule.
+> chains the two stages. Buffer indexing still requires
+> `RAG_MARKDOWN_BUFFER_ENABLED=true`; do not make `--full` silently imply a
+> different indexing input.
 
 ### 8.4 Telemetry
 
@@ -615,29 +631,25 @@ default** until their row passes.
 Each milestone names the skills it must follow, per the pattern in
 [plan 04](./04-efficiency-plan.md).
 
-- [ ] **11.1 Environment & configuration** (`docker-and-ollama-ops`)
-  - Add `RAG_MARKDOWN_DIR`, `RAG_AGENT_MODE`, `RAG_OCR_LANGUAGES`, and
-    `RAG_TABLE_MODE` to `Settings` in `src/duckdb_knowledge_base/config.py`,
+- [ ] **11.1 Environment & configuration (partially delivered)** (`docker-and-ollama-ops`)
+  - `RAG_MARKDOWN_DIR` and `RAG_AGENT_MODE` are implemented and passed through
+    Compose.
+  - Add `RAG_OCR_LANGUAGES` and `RAG_TABLE_MODE` to `Settings`,
     `.env.example`, and both services in `compose.yaml`.
   - No volume changes: `./data` is already mounted at `/data`.
-- [ ] **11.2 Schema** (`duck-db-rag-storage`)
-  - Create `extracted_documents` and add the three nullable columns to
-    `indexed_documents` in `ChunkStore.__init__`.
-  - Record `chunking_strategy`, `chunk_strategy`, and `agent_mode` in
-    `rag_metadata`, with the same mismatch-means-rebuild rule the embedding
-    metadata uses.
-- [ ] **11.3 Extraction stage** (`document-ingestion`, `architecture-standards`)
-  - Add `src/duckdb_knowledge_base/extraction.py` with the Docling option
-    wiring (lazy imports, Docker/Linux only), the macOS Vision path, and
-    `clean_and_merge_markdown()`.
-  - Wire the `extract` CLI subcommand and the incremental skip rule, the
-    hash bookkeeping, and the orphan-buffer purge.
-- [ ] **11.4 Profiling agent** (`architecture-standards`, `pytest-testing-standards`)
-  - Add `src/duckdb_knowledge_base/agent_profiler.py` with the
-    `DocumentProfiler` Protocol, the heuristic backend, and the optional LLM
-    backend.
-  - Record `agent_profile`, `agent_rationale`, and `ingestion_ms`; add
-    `profile_ms` to the ingestion telemetry stages.
+- [ ] **11.2 Schema (partially delivered)** (`duck-db-rag-storage`)
+  - `extracted_documents` and the profile columns exist.
+  - Add `ingestion_ms` and record `chunking_strategy`, `chunk_strategy`, and
+    `agent_mode` in `rag_metadata`, with the same mismatch-means-rebuild rule.
+- [ ] **11.3 Extraction stage (partially delivered)** (`document-ingestion`, `architecture-standards`)
+  - `extraction.py`, cleanup, per-backend buffers, `extract`, mtime skipping,
+    hash bookkeeping, and orphan-buffer purging exist.
+  - Add the Docling OCR/table option wiring and close the scanned-PDF and
+    Docker-image routing gaps.
+- [ ] **11.4 Profiling agent (partially delivered)** (`architecture-standards`, `pytest-testing-standards`)
+  - The `DocumentProfiler` protocol, deterministic heuristic backend, optional
+    LLM backend, profile metadata, and `profile_ms` telemetry exist.
+  - Add persisted `ingestion_ms` and complete the configuration snapshot fields.
 - [ ] **11.5 Chunker integration** (`duck-db-rag-storage`)
   - Feed the profile geometry into plan 08's `HierarchicalChunker`, reusing
     plan 12's `StructuralBlock` parser and `split_markdown_table()`.
@@ -646,10 +658,12 @@ Each milestone names the skills it must follow, per the pattern in
   - Add `src/duckdb_knowledge_base/audit.py` with the read-only queries and the
     `Audit & Quality` tab in `app.py`.
   - Share the read-only connection entry point with plan 13's `doctor`.
-- [ ] **11.7 Measurement & documentation** (`docker-and-ollama-ops`)
+- [ ] **11.7 Measurement & documentation (partially delivered)** (`docker-and-ollama-ops`)
+  - User and architecture documentation now describes the implemented buffer,
+    profiler, quality, and flag boundaries.
   - Record `benchmark-diff` results against the Phase 1 baseline for each
-    stage, and update `README.md`, `docs/architecture.md`, and
-    `docs/embedding-strategy.md` with the new commands and settings.
+    remaining stage, and finish the missing settings and telemetry snapshot
+    fields.
 
 **Dependency order:** 11.1 → 11.2 → 11.3 → 11.4 → 11.5 → 11.6 → 11.7. The
 chunker work (11.5) depends on plan 08's `HierarchicalChunker` and plan 12's

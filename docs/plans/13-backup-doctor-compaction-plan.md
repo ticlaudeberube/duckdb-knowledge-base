@@ -66,16 +66,14 @@ Runs non-destructive integrity and consistency diagnostics across all tables and
 > **Operate on the active table set, not a fixed schema.** The checks above are
 > written against the legacy `chunks` table. Once
 > [plan 08](./08-parent-child-contextual-chunking-plan.md) lands, the indexed
-> units are `child_chunks` joined to `parent_chunks`; once
-> [plan 14](./14-markdown-buffer-profiler-audit-plan.md) lands, there is also
-> an `extracted_documents` table. `doctor`, `stats`, and `compact` must
-> discover which tables are present and check the units that are actually
-> indexed, rather than assuming one fixed layout. The same read-only
-> connection entry point must be shared with the audit view in
-> [plan 14](./14-markdown-buffer-profiler-audit-plan.md), because
-> `ChunkStore.__init__` runs `CREATE TABLE IF NOT EXISTS`,
-> `CREATE INDEX IF NOT EXISTS`, and `CREATE SEQUENCE IF NOT EXISTS` and so
-> cannot serve a read-only check.
+> units are `child_chunks` joined to `parent_chunks`. `extracted_documents`
+> already exists from plan 14's partial delivery; the read-only audit view
+> remains pending. `doctor`, `stats`, and `compact` must discover which tables
+> are present and check the units that are actually indexed, rather than
+> assuming one fixed layout. The same read-only connection entry point must be
+> shared with the audit view in plan 14, because `ChunkStore.__init__` runs
+> `CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, and
+> `CREATE SEQUENCE IF NOT EXISTS` and so cannot serve a read-only check.
 >
 > **Interaction with [plan 15](./15-metadata-contextual-quality-gate-plan.md).**
 > Plan 15 adds a source eligibility filter and a quality gate that can leave a

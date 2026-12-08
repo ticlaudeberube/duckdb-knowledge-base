@@ -10,140 +10,128 @@ tooling are delivered before the feature upgrades that they are used to judge.
 
 ## Implementation status
 
-The following MVP and review work is implemented:
+### Delivered foundations
 
-- stale-source reconciliation;
-- transactional source replacement;
+The following baseline capabilities are implemented:
+
+- stale-source chunk reconciliation;
+- transactional source and folder chunk replacement;
 - chunk-level provenance;
 - fixed retrieval and Ollama-failure tests;
-- narrow SOLID protocols for retrieval, embedding, extraction, and answer
-  generation;
+- narrow protocols for retrieval, embedding, extraction, and answer generation;
 - shared DuckDB connections for single-operation entry points;
-- batched Ollama document embeddings with Nomic task prefixes;
-- staged full-folder replacement and source deletion;
-- hybrid vector/BM25 retrieval and named chunk search results;
+- a single batched Ollama document-embedding adapter with Nomic task prefixes;
+- staged full-folder chunk replacement and source deletion;
+- hybrid vector/BM25 retrieval with weighted normalized scoring and named chunk
+  results;
 - character-budgeted answer prompts;
-- persisted single-hop chat sessions through `ConversationStore`;
-- CLI and Streamlit chat session entry points;
+- persisted conversation sessions, bounded history, and CLI/Streamlit chat;
 - environment-driven chunking, retrieval, prompt, history, and web settings;
-- UTF-8 plain-text and Markdown ingestion;
-- DOCX paragraph and table ingestion;
-- opt-in chat query contextualization, disabled by default;
-- feature-gated evidence-gap second-hop retrieval, disabled by default;
-- separate evaluation commands for chat contextualization and second-hop retrieval.
+- UTF-8 plain-text, Markdown, and DOCX ingestion;
+- opt-in chat query contextualization and evidence-gap second-hop retrieval,
+  both disabled by default;
+- separate `evaluate-chat` and `evaluate-multi-hop` commands;
+- stage-level telemetry, footprint capture, self-describing reports, and
+  `benchmark-diff`.
 
-The following extraction-stage work is implemented (plan 14, milestones 11.1 to
-11.4):
+### Partially delivered foundations
 
-- a `extract` CLI subcommand and an `ingest --full` chain that runs extraction
-  before indexing;
-- a reviewable Markdown buffer with one subdirectory per extraction backend
-  (`data/markdown/docling/`, `data/markdown/pymupdf/`), selected by
-  `RAG_EXTRACT_BACKEND` (`auto`, `docling`, `pymupdf`);
-- strict backend resolution on the write path, so an explicitly requested
-  backend fails loudly instead of writing a differently shaped buffer;
-- per-document fallback from Docling to the native PyMuPDF path, so one bad
-  file does not switch the backend for the whole corpus;
-- an `extracted_documents` table keyed by `(source, backend)` recording the
-  source and Markdown hashes, the source mtime, the table count, and the
-  extraction duration;
-- incremental extraction: an unchanged source is skipped by its recorded
-  mtime, and an orphaned buffer is purged when its source disappears;
-- Markdown cleanup that normalizes non-breaking spaces, merges tables split
-  across a page boundary, and normalizes line endings;
-- a deterministic per-document profiling agent (`heuristic` by default, `llm`
-  opt-in) that classifies a document as `TABLE_CENTRIC`, `HIERARCHICAL`, or
-  `DENSE_NARRATIVE` and records the profile and its rationale on
-  `indexed_documents`;
-- an upstream quality gate, disabled by default, that quarantines a document
-  as `NEEDS_REVIEW` before it is chunked or embedded;
-- the `extract_ms`, `profile_ms`, and `quality_gate_ms` ingestion telemetry
-  stages.
+The following extraction and retrieval foundations exist, but their full plans
+are not complete:
 
-The following retrieval-evidence work is implemented (plan 15, milestones 8.1
-and 8.2):
+- an `extract` CLI subcommand and `ingest --full` extraction-before-indexing
+  chain;
+- per-backend Markdown buffer directories selected by `RAG_EXTRACT_BACKEND`
+  (`auto`, `docling`, `pymupdf`) and mtime-based extraction skipping;
+- an `extracted_documents` table keyed by `(source, backend)`;
+- deterministic Markdown cleanup and backend-specific buffer bookkeeping;
+- structural block parsing and header-preserving Markdown table-splitting
+  primitives;
+- a deterministic heuristic profiler and optional LLM profiler that record
+  profile names, rationale, and geometry metadata (the geometry is not applied
+  to current chunks);
+- deterministic Markdown quality scoring on every staged indexing run, with
+  opt-in quarantine as `review_status='NEEDS_REVIEW'`;
+- `extract_ms`, `profile_ms`, and `quality_gate_ms` telemetry stages;
+- an `indexed_documents` schema containing hash, mtime, chunk, backend,
+  profile, and selected governance columns;
+- ingestion consolidation onto `DocumentEmbedder.embed_documents()`.
 
-- the `quality_score`, `is_active`, and `review_status` governance columns on
-  `indexed_documents`, added additively so existing databases keep opening;
-- the quality gate as a pure, deterministic text analysis with no model call
-  and no network, so it is usable as a CI gate.
+The following current boundaries must not be represented as completed behavior:
 
-The following efficiency work remains:
+- indexing is not incremental; every discovered file is chunked and embedded on
+  every `ingest`;
+- `ingest --full` only reads its buffers when
+  `RAG_MARKDOWN_BUFFER_ENABLED=true`;
+- `indexed_documents` metadata is not atomic with folder replacement and is not
+  reconciled for deleted sources;
+- quarantine does not set `is_active=FALSE`, and retrieval does not filter on
+  that column;
+- scanned-PDF OCR and Docker PNG/JPG routing are known extraction gaps;
+- structural chunking, active profile geometry, metadata filtering, contextual
+  summaries, the audit UI, and read-only diagnostics remain pending.
 
-- incremental ingestion metadata and skipped extraction/embedding for unchanged
-  files;
-- removal of duplicate embedding fallback paths;
+### Remaining correctness and efficiency work
+
+- true incremental indexing with NEW/MODIFIED/UNCHANGED/DELETED classification,
+  skipped extraction/embedding, atomic metadata updates, and deletion sync;
+- embedding adapter tests for empty input, exact/overflow batch boundaries, and
+  malformed provider results;
 - deterministic reciprocal-rank fusion and a data-backed relevance threshold;
-- Ollama answer streaming and Streamlit incremental rendering;
-- read-only `stats` and `doctor` diagnostics.
-
-The following measurement work also remains:
-
-- recorded per-upgrade latency and memory guardrails against the fixed corpus;
-- broaden the evaluation corpus with representative, source-verified questions;
-- manually review per-case answers and evidence for unsupported claims;
-- establish quality and latency gates before enabling optional retrieval stages
-  or ranking changes in normal use;
-- evaluate any GraphRAG implementation against the existing hybrid and iterative
-  multi-hop baselines before enabling it.
-
-The following measurement work is implemented:
-
-- stage-level telemetry for ingestion and retrieval, plus DuckDB memory and
-  database-file footprint capture;
-- a `benchmark-diff` command that compares two evaluation runs;
-- self-describing evaluation reports that embed the active feature flags and
-  models that produced them.
+- source-eligibility metadata filtering and trustworthy `is_active` lifecycle
+  support;
+- answer streaming and Streamlit incremental rendering;
+- read-only `stats`/`doctor` diagnostics and the extraction/quality audit view;
+- scanned-PDF and Docker-image extraction routing fixes;
+- expansion of the evaluation corpus with representative, source-verified
+  questions and manual evidence review;
+- measured activation of optional retrieval stages and ranking changes.
 
 Plans are numbered `NN-<name>-plan.md`. The number is the file's position in
 the documentation hierarchy, not the delivery order.
 
-**Completed work** (kept as the historical record):
+**Completed plans** (kept as the historical record):
 
 - [Plan 01: Whole-project review](./plans/01-whole-project-review-plan.md)
 - [Plan 02: Multi-turn chat and multi-hop RAG](./plans/02-multi-hop-chat-plan.md)
 - [Plan 03: Profiling and A/B benchmarking](./plans/03-profiling-and-benchmarking-plan.md)
 
-**Pending work** (ordered by the roadmap phase each one first contributes to):
+**Partially delivered plans:**
 
-- [Plan 04: Efficiency upgrades](./plans/04-efficiency-plan.md)
-- [Plan 05: Incremental SHA-256 ingestion and deletion sync](./plans/05-incremental-sha256-ingestion-plan.md)
-- [Plan 14: Markdown buffer, profiling agent, and retrieval audit](./plans/14-markdown-buffer-profiler-audit-plan.md)
-- [Plan 12: Structure-aware chunker](./plans/12-structure-aware-chunker-plan.md)
-- [Plan 06: Semantic query cache](./plans/06-semantic-query-cache-plan.md)
-- [Plan 07: Local ONNX cross-encoder reranking](./plans/07-onnx-cross-encoder-reranking-plan.md)
-- [Plan 08: Parent-child contextual chunking](./plans/08-parent-child-contextual-chunking-plan.md)
-- [Plan 15: Metadata filtering, contextual summaries, and quality gate](./plans/15-metadata-contextual-quality-gate-plan.md)
-- [Plan 13: Backup, doctor, and compaction CLI](./plans/13-backup-doctor-compaction-plan.md)
-- [Plan 09: MCP server and Streamlit citation UX](./plans/09-mcp-server-and-streamlit-ux-plan.md)
-- [Plan 10: GraphRAG implementation](./plans/10-graphrag-implementation-plan.md)
-- [Plan 11: Golden corpus and CI regression gate](./plans/11-golden-corpus-and-ci-regression-plan.md)
+| Plan | Delivered | Still pending |
+| :--- | :--- | :--- |
+| [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter | Incremental indexing, adapter boundary tests, RRF, streaming, diagnostics |
+| [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | `indexed_documents` foundation and CLI force flags | Actual classification, skipped work, atomic metadata, deletion sync, `status` summary |
+| [12](./plans/12-structure-aware-chunker-plan.md) — structure-aware chunker | `StructuralBlock`, heading/table helpers, and table splitting | Strategy setting, ingestion integration, metadata columns, measured rollout |
+| [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry | OCR/table settings, `ingestion_ms`, strategy metadata, chunker integration, audit UI, benchmarks |
+| [15](./plans/15-metadata-contextual-quality-gate-plan.md) — metadata/quality | Governance columns and opt-in deterministic quarantine | Trustworthy `is_active`, metadata filtering, contextual summaries, audit actions, benchmarks |
 
-Plan 03 is delivered first among the pending plans even though it is numbered
-ahead of the rest of them: it supplies the telemetry, baseline artifacts, and
-comparison tooling that every other plan is measured against.
+**Planned work by contributing phase:**
 
-The numbering is the file's position in the documentation hierarchy, not the
-delivery order. Plans 11 to 13 are numbered last but slot into the phases
-they serve: plan 12 refines the chunking strategy that plan 08 builds on,
-plan 13 supplies the `doctor` diagnostics that Phase 10 calls for, and plan 11
-turns the manual `benchmark-diff` workflow into an automated gate. Plan 14
-adds a reviewable Markdown extraction stage and a per-document chunk geometry
-in Phase 3, extends the parent-child chunking of Phase 8, and supplies the
-read-only audit view that Phase 10 shows. Plan 15 adds source eligibility
-filtering and an upstream quality gate in Phase 5, and the optional contextual
-summaries in Phase 8.
+1. Finish correctness closeout: plan 04 embedding tests and the extraction gaps
+   listed above.
+2. Deliver true incremental ingestion: plan 04 Phase 1 plus plan 05, while
+   reconciling the plan 14 buffer lifecycle.
+3. Improve retrieval evidence: plan 04 RRF and plan 15 metadata filtering.
+4. Evaluate plan 06's semantic cache and plan 07's reranker only after the
+   filter and corpus baseline exist.
+5. Integrate structure and context: plan 12, plan 08, plan 14 §11.5, and plan
+   15's optional summaries.
+6. Add streaming, audit, and diagnostics: plan 04 Phase 4, plan 14 §11.6, and
+   plan 13.
+7. Add external surfaces and advanced retrieval: plan 09, then plan 10.
+8. Automate regression evidence with plan 11; expand the golden corpus before
+   using it to activate ranking or optional retrieval changes.
 
-> **Ordering correction applied after the backend-separation work.** Plan 15
-> contributes to Phase 5, which precedes Phase 6 (plan 06) and Phase 7 (plan
-> 07), so plan 15 now sits *before* both in the pending list. The ordering is
-> not cosmetic: plan 06's cache key must include the active filter, and the
-> filter is plan 15's. Enabling the cache before the filter lands would serve
-> a cached answer produced under a different filter.
->
-> Plan 12 now precedes plan 08 and plan 14's chunker integration, because
-> plan 14 §6.1 reuses plan 12's `StructuralBlock` parser and
-> `split_markdown_table()` rather than adding a second Markdown parser.
+Plan 15 must remain before plans 06 and 07 in effective delivery order: the
+cache key and rerank comparisons must account for the active source-eligibility
+filter. Plan 12 provides the splitter primitives consumed by plans 08 and 14,
+but each plan remains independently milestone-gated.
+
+Plan 03's core tooling is complete; later plan 14 and plan 15 settings/stages
+must still be added to its configuration snapshots as those plans are
+completed. Plans 01 and 02 are likewise historical records, not claims that
+every later capability is enabled or quality-gated.
 
 For detailed review scope, see [plan 01](./plans/01-whole-project-review-plan.md).
 For multi-turn chat implementation details, see

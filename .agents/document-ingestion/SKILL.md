@@ -30,12 +30,17 @@ Follow these rules whenever modifying file parsing, OCR backends, supported form
   **PyMuPDF4LLM is required for PDFs**: `pymupdf4llm.to_markdown()` is the only
   path used for PDF extraction. If it is unavailable or fails on a file, the
   extraction raises an error rather than falling back to raw PyMuPDF text
-  (which produces no Markdown headings). Images still use Apple Vision OCR.
+  (which produces no Markdown headings). Standalone images use Apple Vision OCR
+  on the direct macOS path.
 - **Optional Import Isolation**: Guard macOS-only imports (`ocrmac`) and
   Linux/Docker-only imports (`docling`) behind platform checks or lazy imports so
   `pytest` and CLI startup never crash on missing platform libraries. `pymupdf4llm`
   is imported lazily inside `PyMuPDF4LLMExtractor` so a missing package does not
   crash startup.
+- **Current OCR Routing Gaps**: Treat scanned-PDF OCR and Docker PNG/JPG
+  ingestion as unfinished. The normal PDF router uses PyMuPDF4LLM only and does
+  not call Vision for an empty page; the non-PDF image router bypasses Docling,
+  so image OCR is currently macOS-only.
 
 ## 2. File Handling & Idempotency
 - **Supported Extensions**: `SUPPORTED_EXTENSIONS` in `ingestion.py` is the single

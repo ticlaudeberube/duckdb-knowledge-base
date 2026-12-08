@@ -1,9 +1,11 @@
 """Per-document chunk geometry profiling.
 
 The profiler inspects an extracted document and picks the chunk geometry that
-suits its structure. It is deliberately deterministic by default: the heuristic
-backend makes no model call, so the same document always profiles the same way
-and the CI regression gate stays reproducible.
+suits its structure and records that recommendation. Current ingestion still
+uses the configured flat chunk window; the geometry becomes active only when
+structural/parent-child chunking lands. It is deliberately deterministic by
+default: the heuristic backend makes no model call, so the same document always
+profiles the same way and the CI regression gate stays reproducible.
 
 The heuristics are written against the *actual* output of the extraction
 backends, not against an idealized Markdown document. Two corrections matter:

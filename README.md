@@ -1,9 +1,9 @@
 # DuckDB Knowledge Base
 
-A local document question-answering app. Docling extracts PDF and image content
-in Docker; direct macOS installs use `pymupdf4llm` and Apple's Vision OCR. Ollama
-creates embeddings and answers questions, and DuckDB stores chunks and performs
-hybrid vector/full-text retrieval.
+A local document question-answering app. Docling extracts PDF content in Docker;
+direct macOS installs use `pymupdf4llm` for PDFs and Apple's Vision OCR for
+standalone images. Ollama creates embeddings and answers questions, and DuckDB
+stores chunks and performs hybrid vector/full-text retrieval.
 
 ## Requirements
 
@@ -62,10 +62,11 @@ docker compose run --rm rag ask "Summarize the key findings"
 The Docker service mounts `data/ingestion` as its document folder. To ingest a
 different host folder, copy its files into that folder or add an explicit
 Compose mount; a path passed to `ingest` is resolved inside the container. The
-database and persistent HNSW index are stored in `./data/rag.duckdb`. Supported
-file types are PDF, DOCX, Markdown, plain text, PNG, and JPG.
+database and persistent HNSW index are stored in `./data/rag.duckdb`. The
+ingestion scanner accepts PDF, DOCX, Markdown, plain text, PNG, and JPG files,
+but image extraction currently depends on the platform as described below.
 
-On macOS, direct `uv` ingestion uses `pymupdf4llm` for PDFs (clean Markdown with inferred headings) and Apple's built-in Vision OCR for images and scanned PDF pages, avoiding Docling's heavier dependencies on Intel Macs. `pymupdf4llm` must be installed (`uv sync --active`). OCR extracts visible text, not image descriptions. On other platforms, use Docker for image and scanned-PDF ingestion. The Docker image includes Docling and caches its downloaded models between runs.
+On macOS, direct `uv` ingestion uses `pymupdf4llm` for PDFs (clean Markdown with inferred headings) and Apple's built-in Vision OCR for standalone PNG/JPG images. `pymupdf4llm` must be installed (`uv sync --active`). OCR extracts visible text, not image descriptions. Scanned PDF pages and Docker PNG/JPG ingestion are known extraction gaps: the current PDF router does not invoke Vision for an empty PDF page, and the image router bypasses Docling. The Docker image includes Docling and caches its downloaded models between runs.
 
 ```bash
 uv sync
@@ -110,18 +111,31 @@ uv run duckdb-knowledge-base ingest
 
 This scans `data/ingestion`, extracts text from each document, chunks it, embeds the chunks via Ollama, and stores everything in `./data/rag.duckdb`.
 
-### 4. Two-stage extraction (optional)
+### 4. Two-stage extraction and buffer indexing (optional)
 
-To write reviewable Markdown buffers before indexing, run `extract` first:
+Write reviewable Markdown buffers first, then enable the buffer for indexing:
 
 ```bash
 uv run duckdb-knowledge-base extract
-uv run duckdb-knowledge-base ingest --full
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest
 ```
 
-`extract` writes buffers under `data/markdown/<backend>/` (one per extraction backend). On macOS this uses `pymupdf4llm` for PDFs and Apple Vision OCR for images, avoiding Docling's heavy dependencies; on Linux/Docker it uses Docling when available. You can open a buffer `.md`, correct it manually, then run `ingest` to pick up the edit (when `RAG_MARKDOWN_BUFFER_ENABLED=true` is set).
+To run extraction and indexing in one command, enable the buffer and use
+`--full`:
 
-**Per-file extraction** (use `--force` to overwrite an existing buffer):
+```bash
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest --full
+```
+
+Without `RAG_MARKDOWN_BUFFER_ENABLED=true`, `ingest --full` runs the extraction
+stage and then indexes by extracting each source again. `extract` writes buffers
+under `data/markdown/<backend>/` (one per extraction backend). On macOS this
+uses `pymupdf4llm` for PDFs and Apple Vision OCR for standalone images; on
+Linux/Docker it uses Docling for PDFs when available. You can open a buffer
+`.md`, correct it manually, then run buffer-enabled `ingest` to pick up the
+edit.
+
+**Per-file extraction** (use `--force` to re-extract despite an unchanged mtime):
 
 ```bash
 uv run duckdb-knowledge-base extract data/ingestion/my-document.pdf --force
@@ -243,12 +257,17 @@ file and its bookkeeping row.
 
 Set `RAG_MARKDOWN_BUFFER_ENABLED=true` to index from the buffer instead of
 re-extracting. The buffer is then the unit a human can open in an editor,
-correct, and re-index; a manual edit is picked up by the next `ingest`. Chain
-both stages with:
+correct, and re-index; a manual edit is picked up by the next buffer-enabled
+`ingest`. Chain both stages in one command with:
 
 ```bash
-uv run duckdb-knowledge-base ingest --full
+RAG_MARKDOWN_BUFFER_ENABLED=true uv run duckdb-knowledge-base ingest --full
 ```
+
+The `--full` flag runs extraction before indexing; it does not imply
+buffer-enabled indexing. The `ingest --force` flag controls the extraction
+stage when combined with `--full`. Indexing itself currently reprocesses every
+discovered file, so `--force` has no standalone incremental-indexing effect.
 
 ### Profiling and A/B benchmarking
 
@@ -312,8 +331,8 @@ sufficient RAM. The default is `4GB`.
 | `RAG_MARKDOWN_DIR` | `data/markdown` | Root directory for the reviewable Markdown extraction buffers |
 | `RAG_EXTRACT_BACKEND` | `auto` | Extraction backend: `auto`, `docling`, or `pymupdf` |
 | `RAG_MARKDOWN_BUFFER_ENABLED` | `false` | Index from the Markdown buffer instead of re-extracting |
-| `RAG_AGENT_MODE` | `heuristic` | Per-document profiling: `heuristic` or `llm` |
-| `RAG_QUALITY_GATE_ENABLED` | `false` | Quarantine documents that fail the upstream quality gate |
+| `RAG_AGENT_MODE` | `heuristic` | Record per-document profile/geometry metadata: `heuristic` or `llm`; geometry is not applied to current flat chunks |
+| `RAG_QUALITY_GATE_ENABLED` | `false` | Quarantine documents whose always-computed quality score is too low |
 | `RAG_QUALITY_GATE_MIN_SCORE` | `0.75` | Minimum quality score for a document to be indexed |
 | `RAG_RETRIEVAL_CANDIDATE_MULTIPLIER` | `4` | Candidate pool multiplier for hybrid retrieval |
 | `RAG_PROMPT_MIN_CHARS` | `512` | Minimum prompt context character budget |

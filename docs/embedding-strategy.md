@@ -6,11 +6,12 @@ strategy. Configuration names and defaults are listed in the
 
 ## Extraction and chunking
 
-The default ingested formats are PDF, DOCX, Markdown, plain text, PNG, and
-JPG. Docker uses Docling for PDF/images where
-available; direct macOS ingestion uses PyMuPDF and Apple's Vision OCR.
-Markdown and text files are read as UTF-8, and DOCX paragraphs/tables are
-converted to text.
+The default accepted formats are PDF, DOCX, Markdown, plain text, PNG, and
+JPG. Docker uses Docling for PDFs where available; direct macOS ingestion uses
+PyMuPDF4LLM for PDFs and Apple's Vision OCR for standalone images. Scanned PDF
+pages and Docker PNG/JPG ingestion are currently unsupported end-to-end paths:
+the normal routers do not send them to the appropriate OCR backend. Markdown and
+text files are read as UTF-8, and DOCX paragraphs/tables are converted to text.
 
 Extracted text is converted into passages with `chunk_text()`:
 
@@ -22,6 +23,9 @@ Extracted text is converted into passages with `chunk_text()`:
 
 Chunk boundaries are character-based rather than semantic. They are designed
 to preserve adjacent context and keep Ollama embedding requests predictable.
+`chunking.py` also contains structural block and table-splitting helpers used by
+profiling and quality analysis; those helpers are not yet the active splitter,
+and profiler geometry metadata is not applied to current chunks.
 
 ## Ollama embedding format
 

@@ -5,9 +5,11 @@ the same text:
 
 * **Docling** (Docker/Linux) emits clean Markdown with real headings, pipe
   tables, and code fences.
-* **PyMuPDF + Apple Vision OCR** (direct macOS) emits page-delimited plain
-  text whose only headings are synthetic ``## Page N`` markers, and whose table
-  rows are frequently split into one column per line.
+* **PyMuPDF4LLM + Apple Vision OCR** (direct macOS) emits page-delimited
+  Markdown with synthetic ``## Page N`` markers and inferred headings/lists/
+  tables. Vision OCR currently covers standalone image files; scanned PDF pages
+  and Docker image routing remain known gaps. Malformed rendered tables can
+  still appear as one-column-per-line pipe fragments.
 
 Mixing the two in a single buffer directory would make the buffer ambiguous:
 the same source file could exist twice with different content, and nothing
@@ -89,9 +91,7 @@ _COMPOUND_HYPHENS = (
 )
 
 #: Inline HTML tags emitted by pymupdf4llm that carry no retrieval value.
-_INLINE_TAG = re.compile(
-    r"<(/?)(sup|sub|u|strong|em|b|i|span|a)[^>]*>", re.IGNORECASE
-)
+_INLINE_TAG = re.compile(r"<(/?)(sup|sub|u|strong|em|b|i|span|a)[^>]*>", re.IGNORECASE)
 _BR_TAG = re.compile(r"<br\s*/?>", re.IGNORECASE)
 _ANY_TAG = re.compile(r"<[^>]+>")
 _STRIKETHROUGH = re.compile(r"~~(.+?)~~")
@@ -244,7 +244,11 @@ def _strip_boilerplate(lines: list[str]) -> list[str]:
         stripped = line.strip()
         if any(pattern.match(stripped) for pattern in _BOILERPLATE):
             continue
-        if stripped and not stripped.startswith(("|", "#", "-", "```")) and _FOLIO_ONLY.match(stripped):
+        if (
+            stripped
+            and not stripped.startswith(("|", "#", "-", "```"))
+            and _FOLIO_ONLY.match(stripped)
+        ):
             continue
         kept.append(line)
     return kept

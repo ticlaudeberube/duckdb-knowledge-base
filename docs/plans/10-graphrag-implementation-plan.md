@@ -222,7 +222,7 @@ Respect the repo's context window limits (`OLLAMA_NUM_CTX=4096`, `RAG_PROMPT_CHA
 ```text
 ### Knowledge Graph Relationships
 - [DuckDB] --(SUPPORTS)--> [HNSW Index]: "DuckDB creates a persistent cosine HNSW index for vector candidates."
-- [Docling] --(EXTRACTS)--> [PDF Content]: "Docling extracts PDF and image content in Docker."
+- [Docling] --(EXTRACTS)--> [PDF Content]: "Docling extracts PDF content in Docker."
 ```
 
 ---

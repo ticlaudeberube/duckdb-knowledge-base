@@ -10,7 +10,7 @@ Use these principles whenever creating new modules, refactoring pipelines, or re
 ## 1. SOLID Principles in Python
 - **Single Responsibility (SRP)**: Keep document extraction (Docling / PyMuPDF + Apple Vision OCR), text chunking, Ollama embedding generation, DuckDB persistence, and Streamlit UI (`app.py`) in separate modules. `app.py` must only handle UI state and presentation.
 - **Open/Closed (OCP)**: Add new document formats or OCR/extraction engines by implementing a new extractor class/strategy rather than adding `if/elif` chains inside core ingestion logic.
-- **Liskov Substitution (LSP)**: Both the Docker (`Docling`) and macOS (`PyMuPDF` + Vision OCR) extractors must return identical normalized document/chunk structures so downstream chunkers and indexers remain agnostic to the platform.
+- **Liskov Substitution (LSP)**: Docker (`Docling`) and macOS (`PyMuPDF4LLM` + Vision OCR) extractors must satisfy the same extractor contract and return usable text/Markdown, but their text shapes are intentionally different. Downstream structure analysis must use the shared helpers rather than assume backend-identical headings or tables.
 - **Interface Segregation (ISP)**: Define small, focused `typing.Protocol` interfaces (e.g., `DocumentExtractor`, `EmbeddingProvider`, `VectorStore`) instead of monolithic service classes.
 - **Dependency Inversion (DIP)**: High-level RAG orchestration (ingest and query workflows) must depend on abstractions (`Protocol` interfaces), injecting concrete Ollama and DuckDB implementations at the CLI/Streamlit entry points.
 

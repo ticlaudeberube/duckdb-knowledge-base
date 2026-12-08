@@ -131,9 +131,7 @@ class PyMuPDF4LLMExtractor:
         try:
             import pymupdf4llm
         except ImportError as error:
-            raise RuntimeError(
-                "pymupdf4llm is unavailable. Install it with `uv sync`."
-            ) from error
+            raise RuntimeError("pymupdf4llm is unavailable. Install it with `uv sync`.") from error
 
         page_chunks = pymupdf4llm.to_markdown(
             str(filepath),
@@ -190,7 +188,7 @@ class PyMuPDFDocumentExtractor:
     def __init__(self) -> None:
         try:
             self._pymupdf4llm = PyMuPDF4LLMExtractor()
-        except Exception as error:  # noqa: BLE001 - import/init may vary
+        except Exception as error:
             raise RuntimeError(
                 "pymupdf4llm is unavailable (%s). PDF ingestion now always "
                 "uses pymupdf4llm Markdown output. Install it with `uv sync`."
@@ -244,7 +242,7 @@ class RoutedDocumentExtractor:
         # fallback produces no Markdown headings.
         try:
             self._pymupdf = PyMuPDFDocumentExtractor()
-        except Exception as error:  # noqa: BLE001 - import/init may vary
+        except Exception as error:
             self._pymupdf = None
             if preferred is ExtractionBackend.PYMUPDF:
                 raise RuntimeError(
@@ -265,8 +263,7 @@ class RoutedDocumentExtractor:
         if self._pymupdf is not None:
             return ExtractionBackend.PYMUPDF
         raise RuntimeError(
-            "No PDF extraction backend is available. Install Docling or "
-            "pymupdf4llm (`uv sync`)."
+            "No PDF extraction backend is available. Install Docling or pymupdf4llm (`uv sync`)."
         )
 
     def extract(self, filepath: Path) -> str:
@@ -351,9 +348,7 @@ def iter_documents(folder: Path) -> Iterator[Path]:
     elif folder.is_file() and folder.suffix.lower() in SUPPORTED_EXTENSIONS:
         yield folder
     else:
-        raise NotADirectoryError(
-            f"Documents path is not a directory or a supported file: {folder}"
-        )
+        raise NotADirectoryError(f"Documents path is not a directory or a supported file: {folder}")
 
 
 @dataclass(frozen=True)
@@ -590,8 +585,10 @@ def _record_document_state(
 ) -> None:
     """Record the indexed state of one document.
 
-    A quarantined document still gets a row, with ``NEEDS_REVIEW``, so it
-    remains visible in the audit view and can be restored after a manual edit.
+    A quarantined document still gets a row, with ``NEEDS_REVIEW``, so the
+    future audit view can list it and a later manual edit can be classified.
+    ``is_active`` is intentionally not changed here yet; maintaining it
+    atomically is remaining metadata-lifecycle work.
     """
     if not hasattr(store, "record_indexed_document"):
         return
