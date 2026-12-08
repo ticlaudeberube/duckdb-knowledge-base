@@ -7,11 +7,11 @@ strategy. Configuration names and defaults are listed in the
 ## Extraction and chunking
 
 The default accepted formats are PDF, DOCX, Markdown, plain text, PNG, and
-JPG. Docker uses Docling for PDFs where available; direct macOS ingestion uses
-PyMuPDF4LLM for PDFs and Apple's Vision OCR for standalone images. Scanned PDF
-pages and Docker PNG/JPG ingestion are currently unsupported end-to-end paths:
-the normal routers do not send them to the appropriate OCR backend. Markdown and
-text files are read as UTF-8, and DOCX paragraphs/tables are converted to text.
+JPG. Docker uses Docling for PDFs and images where available. Direct macOS ingestion
+uses PyMuPDF4LLM for PDFs, with Apple Vision OCR fallback for empty scanned
+pages and standalone PNG/JPG files. Docker image fallback uses an Ollama vision
+model configured by `OLLAMA_VISION_MODEL`. Markdown and text files are read as
+UTF-8, and DOCX paragraphs/tables are converted to text.
 
 Extracted text is converted into passages with `chunk_text()`:
 

@@ -132,10 +132,36 @@ class NativeDocumentExtractor:
 class DoclingDocumentExtractor:
     """Docling backend, available on Linux/Docker only."""
 
-    def __init__(self) -> None:
-        from docling.document_converter import DocumentConverter
+    def __init__(
+        self,
+        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        table_mode: str = "accurate",
+    ) -> None:
+        try:
+            from docling.datamodel.base_models import InputFormat
+            from docling.datamodel.pipeline_options import (
+                EasyOcrOptions,
+                PdfPipelineOptions,
+                TableFormerMode,
+                TableStructureOptions,
+            )
+            from docling.document_converter import DocumentConverter, PdfFormatOption
+        except ImportError as error:
+            raise RuntimeError("Docling extraction dependencies are unavailable.") from error
 
-        self._converter = DocumentConverter()
+        pipeline_options = PdfPipelineOptions()
+        pipeline_options.do_ocr = True
+        pipeline_options.do_table_structure = True
+        pipeline_options.ocr_options = EasyOcrOptions(languages=list(ocr_languages))
+        pipeline_options.table_structure_options = TableStructureOptions(
+            mode=(TableFormerMode.ACCURATE if table_mode == "accurate" else TableFormerMode.FAST),
+            do_cell_matching=True,
+        )
+        self._converter = DocumentConverter(
+            format_options={
+                InputFormat.PDF: PdfFormatOption(pipeline_options=pipeline_options),
+            }
+        )
 
     def extract(self, filepath: Path) -> str:
         result = self._converter.convert(str(filepath))
@@ -153,8 +179,18 @@ class PyMuPDF4LLMExtractor:
     running headers and page numbers do not pollute the extracted text.
     """
 
-    def __init__(self, margins: tuple[int, int, int, int] = (0, 50, 0, 50)) -> None:
+    def __init__(
+        self,
+        margins: tuple[int, int, int, int] = (0, 50, 0, 50),
+        *,
+        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ollama_host: str | None = None,
+        vision_model: str = "qwen3-vl:2b",
+    ) -> None:
         self._margins = margins
+        self._ocr_languages = ocr_languages
+        self._ollama_host = ollama_host
+        self._vision_model = vision_model
 
     def extract(self, filepath: Path) -> str:
         try:
@@ -171,6 +207,19 @@ class PyMuPDF4LLMExtractor:
         for chunk in page_chunks:
             text = _chunk_text(chunk).strip()
             page_number = _chunk_page(chunk) + 1
+            if not text:
+                page_index = page_number - 1
+                with pymupdf.open(str(filepath)) as document:
+                    if page_index < document.page_count:
+                        with tempfile.TemporaryDirectory() as temp_dir:
+                            image_path = Path(temp_dir) / f"page-{page_number}.png"
+                            document[page_index].get_pixmap(dpi=144).save(str(image_path))
+                            text = extract_image_text(
+                                image_path,
+                                host=self._ollama_host,
+                                vision_model=self._vision_model,
+                                languages=self._ocr_languages,
+                            ).strip()
             if text:
                 pages.append(f"## Page {page_number}\n{text}")
         return "\n\n".join(pages)
@@ -214,9 +263,19 @@ class PyMuPDFDocumentExtractor:
     which produced a given buffer.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        ollama_host: str | None = None,
+        vision_model: str = "qwen3-vl:2b",
+    ) -> None:
         try:
-            self._pymupdf4llm = PyMuPDF4LLMExtractor()
+            self._pymupdf4llm = PyMuPDF4LLMExtractor(
+                ocr_languages=ocr_languages,
+                ollama_host=ollama_host,
+                vision_model=vision_model,
+            )
         except Exception as error:
             raise RuntimeError(
                 "pymupdf4llm is unavailable (%s). PDF ingestion now always "
@@ -244,15 +303,26 @@ class RoutedDocumentExtractor:
     the whole corpus.
     """
 
-    def __init__(self, preferred: ExtractionBackend | None = None) -> None:
+    def __init__(
+        self,
+        preferred: ExtractionBackend | None = None,
+        *,
+        ocr_languages: tuple[str, ...] = ("fr", "en"),
+        table_mode: str = "accurate",
+        ollama_host: str | None = None,
+        vision_model: str = "qwen3-vl:2b",
+    ) -> None:
         self._native = NativeDocumentExtractor()
         self._preferred = preferred
         self._docling = None
         self._pymupdf = None
+        self._ocr_languages = ocr_languages
+        self._ollama_host = ollama_host
+        self._vision_model = vision_model
 
         if preferred is not ExtractionBackend.PYMUPDF:
             try:
-                self._docling = DoclingDocumentExtractor()
+                self._docling = DoclingDocumentExtractor(ocr_languages, table_mode)
             except (ImportError, OSError) as error:
                 self._docling = None
                 LOGGER.warning(
@@ -270,7 +340,11 @@ class RoutedDocumentExtractor:
         # regardless of whether Docling is available, because the raw PyMuPDF
         # fallback produces no Markdown headings.
         try:
-            self._pymupdf = PyMuPDFDocumentExtractor()
+            self._pymupdf = PyMuPDFDocumentExtractor(
+                ocr_languages=ocr_languages,
+                ollama_host=ollama_host,
+                vision_model=vision_model,
+            )
         except Exception as error:
             self._pymupdf = None
             if preferred is ExtractionBackend.PYMUPDF:
@@ -315,23 +389,90 @@ class RoutedDocumentExtractor:
                 f"No PDF extraction backend available for {filepath}. "
                 "Install Docling or pymupdf4llm (`uv sync`)."
             )
+        if suffix in {".png", ".jpg"}:
+            if self._docling is not None:
+                try:
+                    return self._docling.extract(filepath)
+                except Exception as error:  # noqa: BLE001 - backend-specific image handling varies
+                    LOGGER.warning(
+                        "Docling failed for image %s (%s); attempting local vision/OCR",
+                        filepath,
+                        error,
+                    )
+            return extract_image_text(
+                filepath,
+                host=self._ollama_host,
+                vision_model=self._vision_model,
+                languages=self._ocr_languages,
+            )
         return self._native.extract(filepath)
 
 
-def extract_image_text(filepath: Path) -> str:
+def extract_image_text(
+    filepath: Path,
+    *,
+    host: str | None = None,
+    vision_model: str = "qwen3-vl:2b",
+    languages: tuple[str, ...] = ("fr", "en"),
+) -> str:
     try:
-        from ocrmac import ocrmac
-    except ImportError as error:
+        from ocrmac import ocrmac as ocrmac_impl
+    except ImportError:
+        ocrmac_impl = None
+
+    if ocrmac_impl is not None:
+        try:
+            annotations = ocrmac_impl.OCR(
+                str(filepath),
+                recognition_level="fast",
+                language_preference=list(languages),
+            ).recognize()
+        except TypeError:
+            annotations = ocrmac_impl.OCR(
+                str(filepath),
+                recognition_level="fast",
+            ).recognize()
+        return "\n".join(text.strip() for text, _, _ in annotations if text.strip())
+
+    try:
+        client = ollama.Client(host=host)
+        response = client.chat(
+            model=vision_model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": (
+                        "Extract all text from this image as clean Markdown. "
+                        "Preserve headings, lists, tables, and reading order. "
+                        "Return Markdown only, with no commentary."
+                    ),
+                    "images": [str(filepath)],
+                }
+            ],
+            options={"temperature": 0.0},
+        )
+    except Exception as error:
         raise RuntimeError(
-            "Image OCR is unavailable. On macOS, run `uv sync`; otherwise use "
-            "`docker compose run --rm rag ingest`."
+            "Image extraction is unavailable. Install ocrmac on macOS or run "
+            f"an Ollama vision model (`OLLAMA_VISION_MODEL={vision_model}`)."
         ) from error
 
-    annotations = ocrmac.OCR(str(filepath), recognition_level="fast").recognize()
-    return "\n".join(text.strip() for text, _, _ in annotations if text.strip())
+    message = getattr(response, "message", None)
+    content = getattr(message, "content", None)
+    if content is None and isinstance(response, dict):
+        content = response.get("message", {}).get("content")
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError(f"Ollama vision model {vision_model!r} returned no image transcription.")
+    return content.strip()
 
 
-def extract_pdf_text(filepath: Path) -> str:
+def extract_pdf_text(
+    filepath: Path,
+    *,
+    languages: tuple[str, ...] = ("fr", "en"),
+    host: str | None = None,
+    vision_model: str = "qwen3-vl:2b",
+) -> str:
     with pymupdf.open(filepath) as document:
         pages = []
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -340,7 +481,12 @@ def extract_pdf_text(filepath: Path) -> str:
                 if not text:
                     image_path = Path(temp_dir) / f"page-{page_number}.png"
                     page.get_pixmap(dpi=144).save(str(image_path))
-                    text = extract_image_text(image_path)
+                    text = extract_image_text(
+                        image_path,
+                        host=host,
+                        vision_model=vision_model,
+                        languages=languages,
+                    )
                 if text:
                     pages.append(f"## Page {page_number}\n{text}")
     markdown = "\n\n".join(pages)
@@ -427,7 +573,15 @@ def extract_documents(
     root.mkdir(parents=True, exist_ok=True)
 
     extractor = (
-        document_extractor if document_extractor is not None else RoutedDocumentExtractor(backend)
+        document_extractor
+        if document_extractor is not None
+        else RoutedDocumentExtractor(
+            backend,
+            ocr_languages=getattr(settings, "ocr_languages", ("fr", "en")),
+            table_mode=getattr(settings, "table_mode", "accurate"),
+            ollama_host=getattr(settings, "ollama_host", None),
+            vision_model=getattr(settings, "vision_model", "qwen3-vl:2b"),
+        )
     )
 
     extracted = 0
@@ -611,6 +765,7 @@ def _record_document_state(
     agent_profile: str | None,
     agent_rationale: str | None,
     chunk_count: int,
+    ingestion_ms: int = 0,
 ) -> None:
     """Record the indexed state of one document.
 
@@ -635,6 +790,7 @@ def _record_document_state(
         agent_rationale=agent_rationale,
         quality_score=quality_score,
         review_status=review_status,
+        ingestion_ms=ingestion_ms,
     )
 
 
@@ -653,7 +809,11 @@ def ingest_folder(
 ) -> IngestionSummary:
     if document_extractor is None:
         document_extractor = RoutedDocumentExtractor(
-            resolve_backend_leniently(getattr(settings, "extract_backend", "auto"))
+            resolve_backend_leniently(getattr(settings, "extract_backend", "auto")),
+            ocr_languages=getattr(settings, "ocr_languages", ("fr", "en")),
+            table_mode=getattr(settings, "table_mode", "accurate"),
+            ollama_host=getattr(settings, "ollama_host", None),
+            vision_model=getattr(settings, "vision_model", "qwen3-vl:2b"),
         )
     telemetry = telemetry if telemetry is not None else RunTelemetry()
     ollama_client = ollama.Client(host=settings.ollama_host)
@@ -701,6 +861,7 @@ def ingest_folder(
         for filepath in files:
             LOGGER.info("Parsing %s", filepath)
             source = str(filepath.resolve())
+            document_started = time.perf_counter()
             if (
                 force
                 and hasattr(store, "get_indexed_document")
@@ -764,6 +925,7 @@ def ingest_folder(
                     None,
                     None,
                     0,
+                    int((time.perf_counter() - document_started) * 1000),
                 )
                 empty_sources.add(source)
                 continue
@@ -793,6 +955,7 @@ def ingest_folder(
                     profile.name,
                     profile.rationale,
                     len(chunks),
+                    int((time.perf_counter() - document_started) * 1000),
                 )
             else:
                 empty_sources.add(source)

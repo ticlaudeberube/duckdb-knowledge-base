@@ -99,3 +99,27 @@ def test_query_rewrite_settings_accept_valid_overrides(monkeypatch, tmp_path: Pa
     assert settings.rewrite_enabled is True
     assert settings.rewrite_max_chars == 192
     assert settings.rewrite_max_tokens == 64
+
+
+def test_extraction_settings_accept_ocr_table_and_vision_overrides(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_OCR_LANGUAGES", "en,fr")
+    monkeypatch.setenv("RAG_TABLE_MODE", "fast")
+    monkeypatch.setenv("OLLAMA_VISION_MODEL", "test-vision")
+
+    settings = Settings.from_env()
+
+    assert settings.ocr_languages == ("en", "fr")
+    assert settings.table_mode == "fast"
+    assert settings.vision_model == "test-vision"
+
+
+def test_extraction_settings_reject_invalid_table_mode(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("RAG_TABLE_MODE", "experimental")
+
+    with pytest.raises(ValueError, match="RAG_TABLE_MODE"):
+        Settings.from_env()

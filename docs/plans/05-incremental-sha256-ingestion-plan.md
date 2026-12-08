@@ -5,13 +5,11 @@
 
 ## Current Status Snapshot
 
-`indexed_documents`, `extracted_documents`, file hashing helpers, and `ingest
---force`/`extract --force` parser flags exist. Actual NEW/MODIFIED/UNCHANGED/
-DELETED indexing behavior does **not** exist yet: every discovered file is
-chunked and embedded on every `ingest`. Metadata writes are also outside the
-folder replacement transaction and deleted-source metadata is not reconciled.
-`--keep-missing`, `status`, and an Added/Updated/Skipped/Deleted summary are
-still pending.
+`indexed_documents`, `extracted_documents`, file hashing helpers,
+NEW/MODIFIED/UNCHANGED/DELETED classification, `--force`, `--verify-hashes`,
+`--keep-missing`, `status`, and Added/Updated/Skipped/Deleted summaries exist.
+Metadata is reconciled with folder replacement, but full atomicity and benchmark
+evidence remain pending.
 
 ---
 

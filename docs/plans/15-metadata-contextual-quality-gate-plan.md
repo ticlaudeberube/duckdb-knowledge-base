@@ -29,10 +29,9 @@ Partially delivered: `quality.py`, deterministic quality scoring, the
 `quality_gate_ms` telemetry exist.
 
 Still pending: `doc_type`/`freshness_date`, `quality_gate_version`, parent-level
-columns, reliable `is_active=FALSE` maintenance, metadata filtering in retrieval,
-contextual summaries and cache, Streamlit audit/filter UI, re-ingest actions,
-and benchmark evidence. Quarantined rows are currently excluded by removing
-their chunks, not by a retrieval filter.
+columns, metadata filtering controls, contextual summaries and cache, Streamlit
+filter/re-ingest actions, and benchmark evidence. Quarantine now sets
+`is_active=FALSE` and retrieval excludes inactive sources.
 
 ---
 

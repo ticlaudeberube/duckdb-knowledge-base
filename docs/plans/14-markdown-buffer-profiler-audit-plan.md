@@ -32,11 +32,12 @@ mtime-based extraction skipping, `extracted_documents`, deterministic Markdown
 cleanup, `extract`, `ingest --full`, profiling metadata, and
 `extract_ms`/`profile_ms` telemetry exist.
 
-Still pending: `RAG_OCR_LANGUAGES`, `RAG_TABLE_MODE`, persisted `ingestion_ms`,
-strategy metadata, active profile geometry, chunker integration, the audit
-module/tab, benchmark results, and some configuration snapshot fields. Buffer
-indexing requires `RAG_MARKDOWN_BUFFER_ENABLED=true`; `ingest --full` alone does
-not imply it.
+Still pending: persisted `ingestion_ms`, strategy metadata, active profile
+geometry, chunker integration, and benchmark results. `RAG_OCR_LANGUAGES`,
+`RAG_TABLE_MODE`, Ollama vision fallback, extraction routing, telemetry snapshot
+fields, and the read-only Audit & Quality tab are implemented. Buffer indexing
+requires `RAG_MARKDOWN_BUFFER_ENABLED=true`; `ingest --full` alone does not imply
+it.
 
 ---
 
@@ -634,8 +635,8 @@ Each milestone names the skills it must follow, per the pattern in
 - [ ] **11.1 Environment & configuration (partially delivered)** (`docker-and-ollama-ops`)
   - `RAG_MARKDOWN_DIR` and `RAG_AGENT_MODE` are implemented and passed through
     Compose.
-  - Add `RAG_OCR_LANGUAGES` and `RAG_TABLE_MODE` to `Settings`,
-    `.env.example`, and both services in `compose.yaml`.
+  - `RAG_OCR_LANGUAGES`, `RAG_TABLE_MODE`, and `OLLAMA_VISION_MODEL` are
+    implemented in `Settings`, `.env.example`, and both Compose services.
   - No volume changes: `./data` is already mounted at `/data`.
 - [ ] **11.2 Schema (partially delivered)** (`duck-db-rag-storage`)
   - `extracted_documents` and the profile columns exist.
@@ -644,8 +645,8 @@ Each milestone names the skills it must follow, per the pattern in
 - [ ] **11.3 Extraction stage (partially delivered)** (`document-ingestion`, `architecture-standards`)
   - `extraction.py`, cleanup, per-backend buffers, `extract`, mtime skipping,
     hash bookkeeping, and orphan-buffer purging exist.
-  - Add the Docling OCR/table option wiring and close the scanned-PDF and
-    Docker-image routing gaps.
+  - Docling OCR/table option wiring and Ollama vision fallback are
+    implemented; close remaining benchmark coverage and scanned-page edge cases.
 - [ ] **11.4 Profiling agent (partially delivered)** (`architecture-standards`, `pytest-testing-standards`)
   - The `DocumentProfiler` protocol, deterministic heuristic backend, optional
     LLM backend, profile metadata, and `profile_ms` telemetry exist.
@@ -654,10 +655,10 @@ Each milestone names the skills it must follow, per the pattern in
   - Feed the profile geometry into plan 08's `HierarchicalChunker`, reusing
     plan 12's `StructuralBlock` parser and `split_markdown_table()`.
   - Keep the flat strategy as the default until the gate in §10 passes.
-- [ ] **11.6 Audit & dashboard** (`architecture-standards`, `duck-db-rag-storage`)
-  - Add `src/duckdb_knowledge_base/audit.py` with the read-only queries and the
-    `Audit & Quality` tab in `app.py`.
-  - Share the read-only connection entry point with plan 13's `doctor`.
+- [x] **11.6 Audit & dashboard** (`architecture-standards`, `duck-db-rag-storage`)
+  - `src/duckdb_knowledge_base/audit.py` provides read-only document, quarantine,
+    extraction, and database metrics.
+  - `app.py` exposes the `Audit & Quality` tab.
 - [ ] **11.7 Measurement & documentation (partially delivered)** (`docker-and-ollama-ops`)
   - User and architecture documentation now describes the implemented buffer,
     profiler, quality, and flag boundaries.

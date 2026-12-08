@@ -317,6 +317,32 @@ def test_extract_image_text_uses_native_ocr(monkeypatch, tmp_path):
     assert extract_image_text(image_path) == "First line\nSecond line"
 
 
+def test_extract_image_text_uses_ollama_vision_fallback(monkeypatch, tmp_path):
+    image_path = tmp_path / "diagram.png"
+    image_path.write_bytes(b"fake-image")
+
+    class FakeVisionClient:
+        def __init__(self, *, host):
+            assert host == "http://ollama.test"
+
+        def chat(self, *, model, messages, options):
+            assert model == "test-vision"
+            assert messages[0]["images"] == [str(image_path)]
+            assert options["temperature"] == 0.0
+            return SimpleNamespace(message=SimpleNamespace(content="# Diagram\n- Alpha"))
+
+    monkeypatch.setitem(sys.modules, "ocrmac", None)
+    monkeypatch.setattr(ingestion.ollama, "Client", lambda **kwargs: FakeVisionClient(**kwargs))
+
+    text = extract_image_text(
+        image_path,
+        host="http://ollama.test",
+        vision_model="test-vision",
+    )
+
+    assert text == "# Diagram\n- Alpha"
+
+
 def test_extract_pdf_text_reads_text_pages(tmp_path):
     pdf_path = tmp_path / "text.pdf"
     with pymupdf.open() as document:

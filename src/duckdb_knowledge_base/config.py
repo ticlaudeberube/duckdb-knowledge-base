@@ -68,6 +68,14 @@ def _float_from_env(name: str, default: str) -> float:
         raise ValueError(f"{name} must be a number") from error
 
 
+def _string_list_from_env(name: str, default: str) -> tuple[str, ...]:
+    raw = os.getenv(name, default)
+    values = tuple(dict.fromkeys(value.strip() for value in raw.split(",") if value.strip()))
+    if not values:
+        raise ValueError(f"{name} must contain at least one value")
+    return values
+
+
 @dataclass(frozen=True)
 class Settings:
     database_path: Path
@@ -100,6 +108,9 @@ class Settings:
     agent_mode: str
     quality_gate_min_score: float
     quality_gate_enabled: bool
+    ocr_languages: tuple[str, ...]
+    table_mode: str
+    vision_model: str
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -144,6 +155,15 @@ class Settings:
         if not 0.0 <= quality_gate_min_score <= 1.0:
             raise ValueError("RAG_QUALITY_GATE_MIN_SCORE must be between 0.0 and 1.0")
         quality_gate_enabled = _bool_from_env("RAG_QUALITY_GATE_ENABLED", "false")
+        ocr_languages = _string_list_from_env("RAG_OCR_LANGUAGES", "fr,en")
+        table_mode = _enum_from_env(
+            "RAG_TABLE_MODE",
+            "accurate",
+            ("fast", "accurate"),
+        )
+        vision_model = os.getenv("OLLAMA_VISION_MODEL", "qwen3-vl:2b").strip()
+        if not vision_model:
+            raise ValueError("OLLAMA_VISION_MODEL must not be empty")
 
         memory_limit = os.getenv("DUCKDB_MEMORY_LIMIT", "4GB")
         if not MEMORY_LIMIT_PATTERN.fullmatch(memory_limit):
@@ -183,4 +203,7 @@ class Settings:
             agent_mode=agent_mode,
             quality_gate_min_score=quality_gate_min_score,
             quality_gate_enabled=quality_gate_enabled,
+            ocr_languages=ocr_languages,
+            table_mode=table_mode,
+            vision_model=vision_model,
         )

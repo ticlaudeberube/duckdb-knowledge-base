@@ -17,7 +17,8 @@ interchangeable, because they do not produce the same text:
 Malformed rendered tables can still produce pipe fragments under the PyMuPDF
 backend rather than a valid Markdown table. Scanned PDF pages and PNG/JPG files
 in Docker are current routing gaps: the normal PDF path does not invoke Vision
-OCR, and non-PDF image files bypass Docling.
+OCR; Docker PNG/JPG files use Docling when available, with Ollama vision
+fallback.
 
 A concrete sample of that malformed PyMuPDF shape, for a table that renders as
 `Country | Region | Population`:
@@ -255,14 +256,12 @@ always produces the same score.
 
 Before planning changes, keep these as-tested boundaries in view:
 
-* Extraction is incremental by source mtime; indexing is not incremental and
-  reprocesses every discovered file.
-* `indexed_documents` records hashes and metadata, but those writes are outside
-  the folder replacement transaction and deleted-source rows are not reconciled.
-* The `extract` stage accepts all supported document formats. Standalone PNG/JPG
-  files require Apple Vision on macOS; Docker currently routes them to native
-  OCR and therefore cannot process them.
-* The normal PyMuPDF PDF path does not use Vision OCR for an empty scanned page.
+* Extraction skips unchanged sources by mtime; indexing skips unchanged sources
+  by file size and mtime, or verifies SHA-256 with `--verify-hashes`.
+* `indexed_documents` records hashes and metadata and stale document rows are
+  reconciled during folder replacement.
+* macOS uses Apple Vision for empty PDF pages and PNG/JPG files. Docker uses
+  Docling for supported PDFs and images, with Ollama vision fallback.
 * The structural parser and table splitter exist as primitives, not as the active
   chunking strategy.
 

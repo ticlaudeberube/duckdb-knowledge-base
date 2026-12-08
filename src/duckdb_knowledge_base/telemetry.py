@@ -218,6 +218,9 @@ def config_snapshot(settings: Any) -> dict[str, Any]:
             ),
             "RAG_EXTRACT_BACKEND": getattr(settings, "extract_backend", "auto"),
             "RAG_AGENT_MODE": getattr(settings, "agent_mode", "heuristic"),
+            "RAG_OCR_LANGUAGES": ",".join(getattr(settings, "ocr_languages", ("fr", "en"))),
+            "RAG_TABLE_MODE": getattr(settings, "table_mode", "accurate"),
+            "OLLAMA_VISION_MODEL": getattr(settings, "vision_model", "qwen3-vl:2b"),
         },
         "reserved_feature_flags": {
             "RAG_GRAPH_ENABLED": False,

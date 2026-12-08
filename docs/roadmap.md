@@ -59,17 +59,17 @@ are not complete:
 
 The following current boundaries must not be represented as completed behavior:
 
-- indexing is not incremental; every discovered file is chunked and embedded on
-  every `ingest`;
+- incremental classification, unchanged fast paths, `status`, force, hash
+  verification, missing-source retention, and SHA-256 metadata are implemented;
 - `ingest --full` only reads its buffers when
   `RAG_MARKDOWN_BUFFER_ENABLED=true`;
-- `indexed_documents` metadata is not atomic with folder replacement and is not
-  reconciled for deleted sources;
-- quarantine does not set `is_active=FALSE`, and retrieval does not filter on
-  that column;
-- scanned-PDF OCR and Docker PNG/JPG routing are known extraction gaps;
+- `indexed_documents` metadata is reconciled for deleted sources, but the
+  per-document metadata write is not yet fully atomic with folder replacement;
+- quarantine sets `is_active=FALSE` and retrieval excludes inactive sources;
+- OCR configuration and scanned-page/image routing are implemented across
+  macOS Apple Vision and Ollama-vision fallback paths;
 - structural chunking, active profile geometry, metadata filtering, contextual
-  summaries, the audit UI, and read-only diagnostics remain pending.
+  summaries, and read-only diagnostics remain pending.
 
 ### Remaining correctness and efficiency work
 
@@ -82,7 +82,7 @@ The following current boundaries must not be represented as completed behavior:
   support;
 - answer streaming and Streamlit incremental rendering;
 - read-only `stats`/`doctor` diagnostics and the extraction/quality audit view;
-- scanned-PDF and Docker-image extraction routing fixes;
+- preserve and benchmark scanned-PDF and Docker-image extraction quality;
 - expansion of the evaluation corpus with representative, source-verified
   questions and manual evidence review;
 - measured activation of optional retrieval stages and ranking changes.
@@ -100,11 +100,11 @@ the documentation hierarchy, not the delivery order.
 
 | Plan | Delivered | Still pending |
 | :--- | :--- | :--- |
-| [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter | Incremental indexing, adapter boundary tests, RRF, streaming, diagnostics |
-| [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | `indexed_documents` foundation and CLI force flags | Actual classification, skipped work, atomic metadata, deletion sync, `status` summary |
+| [04](./plans/04-efficiency-plan.md) — efficiency upgrades | Consolidated document-embedding adapter, incremental unchanged-source fast path | Adapter boundary tests, RRF, streaming, diagnostics |
+| [05](./plans/05-incremental-sha256-ingestion-plan.md) — incremental ingestion | Classification, hash/mtime skipping, force/verify-hashes/keep-missing, deletion sync, `status` summary | Atomic metadata with each folder transaction and benchmark evidence |
 | [12](./plans/12-structure-aware-chunker-plan.md) — structure-aware chunker | `StructuralBlock`, heading/table helpers, and table splitting | Strategy setting, ingestion integration, metadata columns, measured rollout |
-| [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry | OCR/table settings, `ingestion_ms`, strategy metadata, chunker integration, audit UI, benchmarks |
-| [15](./plans/15-metadata-contextual-quality-gate-plan.md) — metadata/quality | Governance columns and opt-in deterministic quarantine | Trustworthy `is_active`, metadata filtering, contextual summaries, audit actions, benchmarks |
+| [14](./plans/14-markdown-buffer-profiler-audit-plan.md) — buffer/profiler/audit | Per-backend buffers, extraction bookkeeping, cleanup, profiler metadata, telemetry, OCR/vision routing, Audit & Quality tab | `ingestion_ms`, strategy metadata, chunker integration, benchmarks |
+| [15](./plans/15-metadata-contextual-quality-gate-plan.md) — metadata/quality | Governance columns, deterministic quarantine, trustworthy `is_active`, extraction-quality audit | Metadata filtering UI, contextual summaries, re-ingestion actions, benchmarks |
 
 **Planned work by contributing phase:**
 

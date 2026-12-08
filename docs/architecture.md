@@ -231,9 +231,9 @@ Searchable structures include:
 
 The extraction stage (`extract` / `ingest --full`) persists two additional
 tables. The indexing stage also maintains `indexed_documents` bookkeeping, but
-that table is not yet a reliable incremental-index ledger: metadata writes are
-outside the folder replacement transaction, and deleted-source rows are not yet
-reconciled.
+the metadata record is currently written before folder replacement. Deleted
+sources and stale metadata are reconciled by `replace_folder()`, while full
+per-document metadata transaction coupling remains a pending hardening item.
 
 #### `extracted_documents`
 
@@ -401,10 +401,9 @@ passages using `RAG_CHUNK_SIZE` and `RAG_CHUNK_OVERLAP`; empty passages are
 omitted. Structural parsing and table-splitting helpers exist for the profiling
 and quality stages, but they are not yet the active document chunker.
 
-Current extraction gaps are that scanned PDF pages do not receive Vision OCR in
-the normal PyMuPDF4LLM path, and non-PDF images bypass Docling in Docker. Those
-cases should be surfaced as extraction failures rather than treated as supported
-end-to-end behavior.
+Scanned PDF pages use Apple Vision OCR on macOS or the configured Ollama vision
+fallback where available. Docker routes supported PNG/JPG files through Docling
+first and falls back to Ollama vision extraction.
 
 Embedding work is batched. The application sends up to `RAG_EMBEDDING_BATCH_SIZE`
 chunks per Ollama embedding request, while grouping source/chunk records to keep
